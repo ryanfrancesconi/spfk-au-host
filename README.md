@@ -38,6 +38,15 @@ try await chain.insertAudioUnit(componentDescription: delay, at: 0)
 try await chain.bypassEffect(at: 0, isBypassed: true)
 ```
 
+## Concurrency
+
+Swift 6 language mode with strict concurrency checking. The cache manager and `AudioUnitChain` are
+actors; their delegates are `Sendable` and receive `async` callbacks. Instantiation and
+`requestViewControllerUnlessInvalidated()` are raced against a timeout and the unit's invalidation,
+because Apple's calls never return when a unit's hosting process dies. Validation runs in the
+caller's task, so cancelling a scan cancels the validations in flight. `HostAUState` takes no lock:
+its render blocks read whatever values are current.
+
 ## Notes
 
 - The cache manager and the chain hold their delegates weakly. Keep the delegate alive while either

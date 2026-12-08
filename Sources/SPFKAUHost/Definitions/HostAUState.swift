@@ -13,8 +13,13 @@ import SPFKAUHostC
 ///
 /// A unit holds its own line to the host, so one that is discarded without ``detach(from:)``
 /// drops out on its own.
+///
+/// Everything here runs off the render thread. The render side is each unit's
+/// `HostTransportChannel` (SPFKAUHostC), which reads what this publishes without ever taking this
+/// type's lock.
 public final class HostAUState: Sendable {
     private struct Listener: Sendable {
+        /// Weak: the unit's blocks own the channel, so a discarded unit's entry empties itself.
         weak var channel: HostTransportChannel?
         let observerToken: Int
     }
@@ -26,6 +31,9 @@ public final class HostAUState: Sendable {
         var listeners: [ObjectIdentifier: Listener] = [:]
     }
 
+    /// Serializes publishers, which the channels' triple buffers require: one writer at a time.
+    /// The render thread never takes it. `OSAllocatedUnfairLock` rather than `Mutex`, which needs
+    /// macOS 15; this package supports 13.
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     public init() {}
@@ -34,6 +42,8 @@ public final class HostAUState: Sendable {
         state.withLock { $0.published }
     }
 
+    /// Converts once to the plain C snapshot, then copies it into every channel. Wait-free for the
+    /// render thread, which picks it up at its next render.
     public func publish(_ snapshot: HostTransportSnapshot) {
         state.withLock { state in
             guard state.published != snapshot else { return }
@@ -57,6 +67,7 @@ public final class HostAUState: Sendable {
         let key = ObjectIdentifier(unit)
         guard state.withLock({ $0.listeners[key]?.channel == nil }) else { return }
 
+        // The AU copies the observer and blocks, and that copy is the channel's only strong owner.
         let channel = HostTransportChannel()
         let token = unit.token(byAddingRenderObserver: channel.makeRenderObserver())
         unit.musicalContextBlock = channel.makeMusicalContextBlock()

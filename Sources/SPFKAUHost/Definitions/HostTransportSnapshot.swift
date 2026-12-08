@@ -6,6 +6,9 @@ import SPFKAudioBaseC
 
 /// The host transport as hosted Audio Units are told it: each render reports the position at its
 /// own first sample, computed from this.
+///
+/// A mapping rather than a position, so the main actor publishes only when the transport changes,
+/// and the render thread works out every position itself from its own sample time.
 public struct HostTransportSnapshot: Equatable, Sendable {
     public enum Motion: Equatable, Sendable {
         /// Stopped, with the playhead at a reported position in seconds, to play at `rate`.
@@ -64,6 +67,10 @@ extension HostTransportSnapshot {
     }
 
     /// The snapshot as the render thread reads it, carrying the newest rate changes that fit.
+    ///
+    /// Built here, off the render thread, so the render side only ever copies a fixed-size struct.
+    /// Anchors that need the render timeline (host times, adoption) stay unbound until a render
+    /// adopts the snapshot.
     func renderSnapshot(identity: UInt64) -> HostTransportSnapshotC {
         var snapshot = HostTransportSnapshotC()
         snapshot.identity = identity

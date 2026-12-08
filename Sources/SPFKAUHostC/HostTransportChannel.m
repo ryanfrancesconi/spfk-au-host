@@ -5,9 +5,16 @@
 #include <mach/mach_time.h>
 #include <stdatomic.h>
 
+// Objective-C for the blocks AUAudioUnit takes, with bodies that are plain C: struct copies, atomic
+// loads and exchanges, and HostTransportC.h's inline arithmetic. No message is sent and no object is
+// retained on the render thread.
+//
 // Triple buffer: the publisher owns one slot, the render thread one, and the third is exchanged
 // between them. `shared` holds the exchanged slot's index, with `freshBit` set by a publish the
-// render thread has not taken yet.
+// render thread has not taken yet. Each side writes only the slot it owns, so neither side ever
+// waits, a read is never torn, and a burst of publishes between two renders leaves the render
+// thread the newest. A lock would make the render thread wait on the publisher. A pointer swap
+// would leave the render thread holding replaced snapshots to retire or free.
 static const uint32_t freshBit = 4;
 static const uint32_t indexMask = 3;
 
@@ -17,6 +24,7 @@ static const uint32_t indexMask = 3;
     uint32_t _publishSlot;
     uint32_t _renderSlot;
 
+    // Render thread only.
     HostTransportRenderStateC _state;
     double _secondsPerHostTick;
 }
@@ -36,12 +44,17 @@ static const uint32_t indexMask = 3;
 
 - (void)publish:(const HostTransportSnapshotC *)snapshot {
     _slots[_publishSlot] = *snapshot;
+    // Release: the slot's contents are visible before its index is. Acquire: the slot handed back
+    // is one the render thread has finished reading.
     uint32_t previous = atomic_exchange_explicit(&_shared, _publishSlot | freshBit, memory_order_acq_rel);
     _publishSlot = previous & indexMask;
 }
 
 // MARK: - Render thread
 
+// A C function rather than a method, so the observer calls it without a message send. It adopts a
+// new snapshot only here, at the start of a render, so the AU's block calls within one render all
+// see the same snapshot.
 static void beginCycle(HostTransportChannel *channel, const AudioTimeStamp *timestamp) {
     if (!(timestamp->mFlags & kAudioTimeStampSampleTimeValid)) return;
 
@@ -57,6 +70,10 @@ static void beginCycle(HostTransportChannel *channel, const AudioTimeStamp *time
     hostTransportBeginCycle(&channel->_state, (int64_t)timestamp->mSampleTime);
 }
 
+// Each block captures the channel strongly; that is what keeps it alive. Calling a block retains
+// nothing, and the AU releases its blocks when it drops or replaces them, which is never on the
+// render thread, so the channel is never freed there. `channel->_state` is a direct ivar access,
+// not a message.
 - (AURenderObserver)makeRenderObserver {
     HostTransportChannel *channel = self;
 

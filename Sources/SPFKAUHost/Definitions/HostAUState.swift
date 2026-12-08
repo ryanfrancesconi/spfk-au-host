@@ -1,56 +1,80 @@
 // Copyright Ryan Francesconi. All Rights Reserved. Revision History at https://github.com/ryanfrancesconi/spfk-au-host
 
 import AudioToolbox
-import SwiftExtensions
+import os
+import SPFKAudioBaseC
+import SPFKAUHostC
 
-/// Provides musical context and transport state blocks to hosted Audio Units.
+/// Publishes the host transport to hosted Audio Units.
 ///
-/// `HostAUState` is a reference type so that the blocks returned by ``musicalContextBlock``
-/// and ``transportStateBlock`` always read the **current** values of ``musicalContext``
-/// and ``transportState``. Mutating those properties after the blocks have been assigned
-/// to an `AUAudioUnit` will be reflected on the next render cycle without reassignment.
-public final class HostAUState: @unchecked Sendable {
-    public init() {}
-
-    /// Whether the host state blocks should provide data to Audio Units.
-    public var isEnabled: Bool = true
-
-    /// The musical context (tempo, time signature, beat position) to provide to hosted AUs.
-    public var musicalContext = HostMusicalContext()
-
-    /// The transport state (flags, sample position, cycle boundaries) to provide to hosted AUs.
-    public var transportState = HostTransportState()
-
-    /// A block that provides the current ``musicalContext`` values to an `AUAudioUnit`.
-    ///
-    /// Assign this to `AUAudioUnit.musicalContextBlock`. Allocated once; the block captures
-    /// `self` so it always reads the latest values from ``musicalContext`` without reallocation.
-    public lazy var musicalContextBlock: AUHostMusicalContextBlock = {
-        [self] currentTempo, timeSignatureNumerator, timeSignatureDenominator,
-        currentBeatPosition, sampleOffsetToNextBeat, currentMeasureDownbeatPosition in
-
-        currentTempo?.pointee = musicalContext.currentTempo
-        timeSignatureNumerator?.pointee = musicalContext.timeSignatureNumerator
-        timeSignatureDenominator?.pointee = musicalContext.timeSignatureDenominator
-        currentBeatPosition?.pointee = musicalContext.currentBeatPosition
-        sampleOffsetToNextBeat?.pointee = musicalContext.sampleOffsetToNextBeat
-        currentMeasureDownbeatPosition?.pointee = musicalContext.currentMeasureDownbeatPosition
-
-        return true
+/// Each attached unit computes its musical context and transport state on the render thread, at
+/// the sample time of the render asking, from the latest ``HostTransportSnapshot``. Publish when
+/// the transport changes: play, stop, seek, loop, rate, tempo or time signature.
+///
+/// A unit holds its own line to the host, so one that is discarded without ``detach(from:)``
+/// drops out on its own.
+public final class HostAUState: Sendable {
+    private struct Listener: Sendable {
+        weak var channel: HostTransportChannel?
+        let observerToken: Int
     }
 
-    /// A block that provides the current ``transportState`` values to an `AUAudioUnit`.
-    ///
-    /// Assign this to `AUAudioUnit.transportStateBlock`. Allocated once; the block captures
-    /// `self` so it always reads the latest values from ``transportState`` without reallocation.
-    public lazy var transportStateBlock: AUHostTransportStateBlock = {
-        [self] transportStateFlags, currentSamplePosition,
-        cycleStartBeatPosition, cycleEndBeatPosition in
+    private struct State: Sendable {
+        var published: HostTransportSnapshot?
+        var renderSnapshot = HostTransportSnapshotC()
+        var identity: UInt64 = 0
+        var listeners: [ObjectIdentifier: Listener] = [:]
+    }
 
-        transportStateFlags?.pointee = transportState.flags
-        currentSamplePosition?.pointee = transportState.currentSamplePosition
-        cycleStartBeatPosition?.pointee = transportState.cycleStartBeatPosition
-        cycleEndBeatPosition?.pointee = transportState.cycleEndBeatPosition
-        return true
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    public init() {}
+
+    public var snapshot: HostTransportSnapshot? {
+        state.withLock { $0.published }
+    }
+
+    public func publish(_ snapshot: HostTransportSnapshot) {
+        state.withLock { state in
+            guard state.published != snapshot else { return }
+
+            if state.published?.isContinued(by: snapshot) != true {
+                state.identity += 1
+            }
+
+            state.published = snapshot
+            state.renderSnapshot = snapshot.renderSnapshot(identity: state.identity)
+            state.listeners = state.listeners.filter { $0.value.channel != nil }
+
+            for listener in state.listeners.values {
+                listener.channel?.publish(&state.renderSnapshot)
+            }
+        }
+    }
+
+    /// Gives `unit` the host's musical context and transport state. Attaching twice does nothing.
+    public func attach(to unit: AUAudioUnit) {
+        let key = ObjectIdentifier(unit)
+        guard state.withLock({ $0.listeners[key]?.channel == nil }) else { return }
+
+        let channel = HostTransportChannel()
+        let token = unit.token(byAddingRenderObserver: channel.makeRenderObserver())
+        unit.musicalContextBlock = channel.makeMusicalContextBlock()
+        unit.transportStateBlock = channel.makeTransportStateBlock()
+
+        state.withLock { state in
+            state.listeners[key] = Listener(channel: channel, observerToken: token)
+            if state.published != nil { channel.publish(&state.renderSnapshot) }
+        }
+    }
+
+    /// Takes the host's blocks and render observer back from `unit`.
+    public func detach(from unit: AUAudioUnit) {
+        let key = ObjectIdentifier(unit)
+        guard let listener = state.withLock({ $0.listeners.removeValue(forKey: key) }) else { return }
+
+        unit.removeRenderObserver(listener.observerToken)
+        unit.musicalContextBlock = nil
+        unit.transportStateBlock = nil
     }
 }

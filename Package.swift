@@ -26,9 +26,18 @@ let package = Package(
         .target(
             name: "SPFKAUHost",
             dependencies: [
+                .targetItem(name: "SPFKAUHostC", condition: nil),
                 .product(name: "SPFKAudioBase", package: "spfk-audio-base"),
+                .product(name: "SPFKAudioBaseC", package: "spfk-audio-base"),
                 .product(name: "SPFKUtils", package: "spfk-utils"),
             ]
+        ),
+        .target(
+            name: "SPFKAUHostC",
+            dependencies: [
+                .product(name: "SPFKAudioBaseC", package: "spfk-audio-base"),
+            ],
+            publicHeadersPath: "include"
         ),
         .target(
             name: "SPFKAUHostTesting",
@@ -42,6 +51,7 @@ let package = Package(
             dependencies: [
                 .targetItem(name: "SPFKAUHost", condition: nil),
                 .targetItem(name: "SPFKAUHostTesting", condition: nil),
+                .product(name: "SPFKAudioBase", package: "spfk-audio-base"),
                 .product(name: "SPFKTesting", package: "spfk-testing"),
             ]
         ),

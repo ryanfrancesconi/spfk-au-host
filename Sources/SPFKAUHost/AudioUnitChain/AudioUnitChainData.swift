@@ -156,15 +156,14 @@ extension AudioUnitChainData {
         }
     }
 
-    /// Assigns host musical context and transport state blocks to all unbypassed AUs.
+    /// Attaches every unbypassed AU to the host's musical context and transport state.
     ///
     /// Allocation is `connect`'s job and must stay there: an `AUAudioUnit` with render resources
     /// allocated rejects a bus format change with `kAudioUnitErr_PropertyNotWritable`, so
     /// allocating before the graph connection fails the connection.
     public func update(hostAUState: HostAUState) async {
         for au in unbypassedAUAudioUnits {
-            au.musicalContextBlock = hostAUState.musicalContextBlock
-            au.transportStateBlock = hostAUState.transportStateBlock
+            hostAUState.attach(to: au)
         }
     }
 }

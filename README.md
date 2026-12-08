@@ -17,7 +17,8 @@ and running a chain of them as inserts in a signal path.
 - Snapshot and restore a chain with each unit's full state
 - Factory presets, user presets in `~/Library/Audio/Presets`, and `AudioUnitPresetStorage` for
   presets kept in the same folder layout
-- `HostAUState` supplies tempo, time signature, beat position and transport state to hosted units
+- `HostAUState` publishes the transport to hosted units, which compute tempo, beat position and
+  transport state on the render thread at the sample time of each render
 - Group available components by manufacturer (`AudioUnitManufacturerCollection`)
 
 ## Usage
@@ -44,8 +45,9 @@ Swift 6 language mode with strict concurrency checking. The cache manager and `A
 actors; their delegates are `Sendable` and receive `async` callbacks. Instantiation and
 `requestViewControllerUnlessInvalidated()` are raced against a timeout and the unit's invalidation,
 because Apple's calls never return when a unit's hosting process dies. Validation runs in the
-caller's task, so cancelling a scan cancels the validations in flight. `HostAUState` takes no lock:
-its render blocks read whatever values are current.
+caller's task, so cancelling a scan cancels the validations in flight. `HostAUState` publishes a
+snapshot of the transport to each attached unit through a triple buffer: neither the publisher nor
+the render thread waits, and the render side, written in C, neither allocates nor frees.
 
 ## Notes
 

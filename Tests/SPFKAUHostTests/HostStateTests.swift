@@ -1,170 +1,16 @@
 import AudioToolbox
 import AVFoundation
 import Foundation
+import SPFKAudioBase
 import Testing
 
 @testable import SPFKAUHost
 
-// MARK: - HostAUState
-
+/// A hosted AU's musical context and transport state, read through its own blocks after offline
+/// renders, which is when its render observer binds the cycle's sample time.
+@MainActor
 struct HostAUStateTests {
-    @Test func musicalContextBlockReturnsTrueAndSetsValues() {
-        let state = HostAUState()
-        state.musicalContext.currentTempo = 100
-        state.musicalContext.timeSignatureNumerator = 6
-        state.musicalContext.timeSignatureDenominator = 8
-        state.musicalContext.currentBeatPosition = 3.5
-        state.musicalContext.sampleOffsetToNextBeat = 512
-        state.musicalContext.currentMeasureDownbeatPosition = 2.0
-
-        let block = state.musicalContextBlock
-
-        var tempo: Double = 0
-        var numerator: Double = 0
-        var denominator: Int = 0
-        var beatPos: Double = 0
-        var sampleOffset: Int = 0
-        var downbeatPos: Double = 0
-
-        let result = block(&tempo, &numerator, &denominator, &beatPos, &sampleOffset, &downbeatPos)
-
-        #expect(result == true)
-        #expect(tempo == 100)
-        #expect(numerator == 6)
-        #expect(denominator == 8)
-        #expect(beatPos == 3.5)
-        #expect(sampleOffset == 512)
-        #expect(downbeatPos == 2.0)
-    }
-
-    @Test func musicalContextBlockHandlesNilPointers() {
-        let state = HostAUState()
-        let block = state.musicalContextBlock
-
-        let result = block(nil, nil, nil, nil, nil, nil)
-        #expect(result == true)
-    }
-
-    @Test func transportStateBlockReturnsTrueAndSetsValues() {
-        let state = HostAUState()
-        state.transportState.currentSamplePosition = 88200
-        state.transportState.cycleStartBeatPosition = 1.0
-        state.transportState.cycleEndBeatPosition = 9.0
-
-        let block = state.transportStateBlock
-
-        var flags = AUHostTransportStateFlags()
-        var samplePos: Double = 0
-        var cycleStart: Double = 0
-        var cycleEnd: Double = 0
-
-        let result = block(&flags, &samplePos, &cycleStart, &cycleEnd)
-
-        #expect(result == true)
-        #expect(samplePos == 88200)
-        #expect(cycleStart == 1.0)
-        #expect(cycleEnd == 9.0)
-    }
-
-    @Test func transportStateBlockHandlesNilPointers() {
-        let state = HostAUState()
-        let block = state.transportStateBlock
-
-        let result = block(nil, nil, nil, nil)
-        #expect(result == true)
-    }
-
-    // MARK: - Live mutation tests
-
-    /// Verify that mutating musicalContext after obtaining the block
-    /// is reflected when the block is called (reference semantics)
-    @Test func musicalContextBlockReflectsMutationsAfterCreation() {
-        let state = HostAUState()
-        let block = state.musicalContextBlock
-
-        // Mutate after block was obtained
-        state.musicalContext.currentTempo = 200
-        state.musicalContext.timeSignatureNumerator = 7
-        state.musicalContext.timeSignatureDenominator = 16
-        state.musicalContext.currentBeatPosition = 12.75
-        state.musicalContext.sampleOffsetToNextBeat = 1024
-        state.musicalContext.currentMeasureDownbeatPosition = 10.0
-
-        var tempo: Double = 0
-        var numerator: Double = 0
-        var denominator: Int = 0
-        var beatPos: Double = 0
-        var sampleOffset: Int = 0
-        var downbeatPos: Double = 0
-
-        let result = block(&tempo, &numerator, &denominator, &beatPos, &sampleOffset, &downbeatPos)
-
-        #expect(result == true)
-        #expect(tempo == 200)
-        #expect(numerator == 7)
-        #expect(denominator == 16)
-        #expect(beatPos == 12.75)
-        #expect(sampleOffset == 1024)
-        #expect(downbeatPos == 10.0)
-    }
-
-    /// Verify that mutating transportState after obtaining the block
-    /// is reflected when the block is called (reference semantics)
-    @Test func transportStateBlockReflectsMutationsAfterCreation() {
-        let state = HostAUState()
-        let block = state.transportStateBlock
-
-        // Mutate after block was obtained
-        state.transportState.currentSamplePosition = 176400
-        state.transportState.cycleStartBeatPosition = 4.0
-        state.transportState.cycleEndBeatPosition = 16.0
-        state.transportState.flags = [.changed, .moving]
-
-        var flags = AUHostTransportStateFlags()
-        var samplePos: Double = 0
-        var cycleStart: Double = 0
-        var cycleEnd: Double = 0
-
-        let result = block(&flags, &samplePos, &cycleStart, &cycleEnd)
-
-        #expect(result == true)
-        #expect(samplePos == 176400)
-        #expect(cycleStart == 4.0)
-        #expect(cycleEnd == 16.0)
-        #expect(flags.contains(.changed))
-        #expect(flags.contains(.moving))
-    }
-
-    /// Verify that obtaining the block multiple times from the same instance
-    /// and mutating in between always reflects the latest state
-    @Test func multipleBlockReadsReflectLatestState() {
-        let state = HostAUState()
-
-        // Get first block
-        let block1 = state.musicalContextBlock
-
-        state.musicalContext.currentTempo = 90
-
-        // Get second block
-        let block2 = state.musicalContextBlock
-
-        state.musicalContext.currentTempo = 160
-
-        // Both blocks should read 160 (the current value)
-        var tempo1: Double = 0
-        var tempo2: Double = 0
-        _ = block1(&tempo1, nil, nil, nil, nil, nil)
-        _ = block2(&tempo2, nil, nil, nil, nil, nil)
-
-        #expect(tempo1 == 160)
-        #expect(tempo2 == 160)
-    }
-}
-
-// MARK: - HostAUState with AUAudioUnit
-
-struct HostAUStateAudioUnitTests {
-    static let auDelayDesc = AudioComponentDescription(
+    nonisolated static let auDelayDesc = AudioComponentDescription(
         componentType: kAudioUnitType_Effect,
         componentSubType: 0x64656C79, // 'dely' - AUDelay
         componentManufacturer: kAudioUnitManufacturer_Apple,
@@ -172,65 +18,163 @@ struct HostAUStateAudioUnitTests {
         componentFlagsMask: 0
     )
 
-    /// Verify that host state blocks assigned to a real AUAudioUnit
-    /// reflect mutations to the HostAUState instance
-    @Test func auAudioUnitReceivesLiveHostState() async throws {
-        let state = HostAUState()
-        state.musicalContext.currentTempo = 120
+    nonisolated static let sampleRate: Double = 48000
+    nonisolated static let blockSize: AVAudioFrameCount = 512
 
-        // Create a real AU
-        let avAudioUnit = try await AVAudioUnit.instantiate(
-            with: Self.auDelayDesc,
-            options: []
-        )
+    /// An AUDelay rendered offline behind a silent player.
+    @MainActor
+    final class OfflineHost {
+        let engine = AVAudioEngine()
+        let unit: AVAudioUnit
+        let buffer: AVAudioPCMBuffer
 
-        let au = avAudioUnit.auAudioUnit
+        init() async throws {
+            let format = try #require(AVAudioFormat(standardFormatWithSampleRate: HostAUStateTests.sampleRate, channels: 2))
+            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: HostAUStateTests.blockSize)
 
-        // Assign blocks from host state
-        au.musicalContextBlock = state.musicalContextBlock
-        au.transportStateBlock = state.transportStateBlock
+            unit = try await AVAudioUnit.instantiate(with: HostAUStateTests.auDelayDesc, options: [])
+            let player = AVAudioPlayerNode()
+            engine.attach(player)
+            engine.attach(unit)
+            engine.connect(player, to: unit, format: format)
+            engine.connect(unit, to: engine.mainMixerNode, format: format)
+            try engine.start()
 
-        // Mutate the state after assignment
-        state.musicalContext.currentTempo = 145
-        state.transportState.currentSamplePosition = 44100
+            buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: HostAUStateTests.blockSize))
+        }
 
-        // Read back through the AU's blocks
-        var tempo: Double = 0
-        let contextResult = au.musicalContextBlock?(&tempo, nil, nil, nil, nil, nil)
+        var au: AUAudioUnit { unit.auAudioUnit }
 
-        #expect(contextResult == true)
-        #expect(tempo == 145)
+        func render(blocks: Int = 1) throws {
+            for _ in 0 ..< blocks {
+                #expect(try engine.renderOffline(HostAUStateTests.blockSize, to: buffer) == .success)
+            }
+        }
 
-        var samplePos: Double = 0
-        let transportResult = au.transportStateBlock?(nil, &samplePos, nil, nil)
+        /// The sample time of the block rendered last.
+        var lastBlockStart: Int64 { engine.manualRenderingSampleTime - Int64(HostAUStateTests.blockSize) }
 
-        #expect(transportResult == true)
-        #expect(samplePos == 44100)
+        func musicalContext() -> (result: Bool?, tempo: Double, numerator: Double, denominator: Int, beat: Double) {
+            var tempo: Double = 0, numerator: Double = 0, denominator = 0, beat: Double = 0
+            let result = au.musicalContextBlock?(&tempo, &numerator, &denominator, &beat, nil, nil)
+            return (result, tempo, numerator, denominator, beat)
+        }
+
+        func transportState() -> (result: Bool?, flags: AUHostTransportStateFlags, samplePosition: Double) {
+            var flags = AUHostTransportStateFlags(), samplePosition: Double = 0
+            let result = au.transportStateBlock?(&flags, &samplePosition, nil, nil)
+            return (result, flags, samplePosition)
+        }
     }
 
-    /// Verify that multiple AUAudioUnits sharing the same HostAUState
-    /// all see the same live values
-    @Test func multipleAudioUnitsShareLiveState() async throws {
+    private func playing(_ mapping: TimelineMapping) -> HostTransportSnapshot {
+        HostTransportSnapshot(motion: .playing(mapping), tempo: 120, renderSampleRate: Self.sampleRate)
+    }
+
+    @Test func beforeAPublishThereIsNoContext() async throws {
+        let host = try await OfflineHost()
         let state = HostAUState()
-        state.musicalContext.currentTempo = 120
+        state.attach(to: host.au)
+        try host.render()
 
-        let au1 = try await AVAudioUnit.instantiate(with: Self.auDelayDesc, options: [])
-        let au2 = try await AVAudioUnit.instantiate(with: Self.auDelayDesc, options: [])
+        #expect(host.musicalContext().result == false)
+        #expect(host.transportState().result == false)
+    }
 
-        // Assign blocks from the same HostAUState
-        au1.auAudioUnit.musicalContextBlock = state.musicalContextBlock
-        au2.auAudioUnit.musicalContextBlock = state.musicalContextBlock
+    @Test func aParkedPlayheadIsReported() async throws {
+        let host = try await OfflineHost()
+        let state = HostAUState()
+        state.attach(to: host.au)
+        state.publish(HostTransportSnapshot(
+            motion: .parked(at: 2),
+            tempo: 90,
+            timeSignatureNumerator: 3,
+            timeSignatureDenominator: 4,
+            renderSampleRate: Self.sampleRate
+        ))
+        try host.render()
 
-        // Mutate the shared state
-        state.musicalContext.currentTempo = 180
+        let context = host.musicalContext()
+        #expect(context.result == true)
+        #expect(context.tempo == 90)
+        #expect(context.numerator == 3)
+        #expect(context.denominator == 4)
+        #expect(context.beat == 3)
 
-        var tempo1: Double = 0
-        var tempo2: Double = 0
+        let transport = host.transportState()
+        #expect(!transport.flags.contains(.moving))
+        #expect(transport.samplePosition == 2 * Self.sampleRate)
+    }
 
-        _ = au1.auAudioUnit.musicalContextBlock?(&tempo1, nil, nil, nil, nil, nil)
-        _ = au2.auAudioUnit.musicalContextBlock?(&tempo2, nil, nil, nil, nil, nil)
+    /// A unit attached after the publish gets the latest snapshot.
+    @Test func aLateAttachGetsTheLatestSnapshot() async throws {
+        let host = try await OfflineHost()
+        let state = HostAUState()
+        state.publish(HostTransportSnapshot(motion: .parked(at: 1), tempo: 120, renderSampleRate: Self.sampleRate))
+        state.attach(to: host.au)
+        try host.render()
 
-        #expect(tempo1 == 180)
-        #expect(tempo2 == 180)
+        #expect(host.musicalContext().beat == 2)
+    }
+
+    /// Each render reports the position at its own first sample.
+    @Test func thePositionFollowsTheRenderedSample() async throws {
+        let host = try await OfflineHost()
+        let state = HostAUState()
+        state.attach(to: host.au)
+        state.publish(playing(try TimelineMapping(renderAnchor: .sample(0), sourceAnchor: 0, renderSampleRate: Self.sampleRate)))
+
+        for _ in 0 ..< 3 {
+            try host.render()
+            let expected = Double(host.lastBlockStart) / Self.sampleRate * 2
+            #expect(abs(host.musicalContext().beat - expected) < 1e-9)
+            #expect(host.transportState().flags.contains(.moving))
+        }
+    }
+
+    /// A rate change published during a play folds at its sample rather than restarting the play.
+    @Test func aRateChangeContinuesThePlay() async throws {
+        let host = try await OfflineHost()
+        let state = HostAUState()
+        state.attach(to: host.au)
+
+        let mapping = try TimelineMapping(renderAnchor: .sample(0), sourceAnchor: 0, renderSampleRate: Self.sampleRate)
+        state.publish(playing(mapping))
+        try host.render(blocks: 10)
+        state.publish(playing(try mapping.changingRate(to: 2, from: .sample(48000))))
+
+        // Past the change: one second at 1x, then the rest at 2x.
+        try host.render(blocks: 180)
+        let seconds = 1 + 2 * (Double(host.lastBlockStart) - Self.sampleRate) / Self.sampleRate
+        let context = host.musicalContext()
+
+        #expect(abs(context.beat - seconds * 2) < 1e-9)
+        #expect(context.tempo == 240)
+    }
+
+    @Test func detachTakesTheBlocksBack() async throws {
+        let host = try await OfflineHost()
+        let state = HostAUState()
+        state.attach(to: host.au)
+        state.detach(from: host.au)
+
+        #expect(host.au.musicalContextBlock == nil)
+        #expect(host.au.transportStateBlock == nil)
+    }
+
+    /// The state never keeps a unit alive.
+    @Test func anAttachedUnitIsFreed() async throws {
+        let state = HostAUState()
+        weak var unit: AUAudioUnit?
+
+        try await {
+            let host = try await OfflineHost()
+            state.attach(to: host.au)
+            unit = host.au
+            host.engine.stop()
+        }()
+
+        #expect(unit == nil)
+        state.publish(HostTransportSnapshot(motion: .parked(at: 0), tempo: 120, renderSampleRate: Self.sampleRate))
     }
 }

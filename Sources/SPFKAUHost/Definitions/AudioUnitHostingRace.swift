@@ -80,6 +80,7 @@ private final class ResumeOnce<T>: Sendable {
 /// One wait on `componentInstanceInvalidation` for one object. Either side may finish first:
 /// the notification, or cancellation of the waiting task.
 private final class InvalidationWait: Sendable {
+    /// `@unchecked Sendable` for the observer token; read and written only under `state`'s lock.
     private struct State: @unchecked Sendable {
         var continuation: CheckedContinuation<Void, Never>?
         var observer: NSObjectProtocol?

@@ -52,7 +52,7 @@ struct UncheckedBox<T>: @unchecked Sendable {
 
 /// Resumes a continuation once, from whichever task gets there first, and cancels the rest.
 private final class ResumeOnce<T>: Sendable {
-    private struct State: @unchecked Sendable {
+    private struct State: Sendable {
         var continuation: CheckedContinuation<UncheckedBox<T>, Error>?
         var tasks: [Task<Void, Never>] = []
     }

@@ -53,10 +53,11 @@ struct ShouldValidateTests {
 // MARK: - Validate with TaskGroup
 
 @Suite(.serialized, .tags(.realtime))
-final class ValidateTaskGroupTests: BinTestCase, @unchecked Sendable {
+final class ValidateTaskGroupTests: BinTestCase {
     lazy var manager = AudioUnitCacheManager(cachesDirectory: bin)
 
-    var receivedEvents: [AudioUnitCacheEvent] = []
+    /// Held here because the manager keeps its delegate weakly.
+    private let recorder = EventRecorder()
 
     override init() async {
         await super.init()
@@ -69,7 +70,7 @@ final class ValidateTaskGroupTests: BinTestCase, @unchecked Sendable {
     @Test func validateReturnsResultsForAllComponents() async throws {
         defer { await tearDown() }
 
-        await manager.update(delegate: self)
+        await manager.update(delegate: recorder)
 
         // Use a small set of known Apple components
         let components = Array(AudioUnitCacheManager.compatibleComponents.prefix(3))
@@ -91,7 +92,7 @@ final class ValidateTaskGroupTests: BinTestCase, @unchecked Sendable {
     @Test func validateResultsSortedByManufacturer() async throws {
         defer { await tearDown() }
 
-        await manager.update(delegate: self)
+        await manager.update(delegate: recorder)
 
         let components = Array(AudioUnitCacheManager.compatibleComponents.prefix(5))
         guard components.count >= 2 else {
@@ -110,7 +111,7 @@ final class ValidateTaskGroupTests: BinTestCase, @unchecked Sendable {
     @Test func validateSendsProgressEvents() async throws {
         defer { await tearDown() }
 
-        await manager.update(delegate: self)
+        await manager.update(delegate: recorder)
 
         let components = Array(AudioUnitCacheManager.compatibleComponents.prefix(3))
         guard !components.isEmpty else {
@@ -121,19 +122,13 @@ final class ValidateTaskGroupTests: BinTestCase, @unchecked Sendable {
         let expectedCount = components.count
         _ = try await manager.validate(components: components)
 
-        // Should have received .validating events
-        let validatingEvents = receivedEvents.filter {
-            if case .validating = $0 { return true }
-            return false
-        }
-
-        #expect(validatingEvents.count == expectedCount)
+        #expect(recorder.validatingCount == expectedCount)
     }
 
     @Test func validateClearsScantaskWhenDone() async throws {
         defer { await tearDown() }
 
-        await manager.update(delegate: self)
+        await manager.update(delegate: recorder)
 
         let components = Array(AudioUnitCacheManager.compatibleComponents.prefix(2))
         guard !components.isEmpty else { return }
@@ -147,17 +142,11 @@ final class ValidateTaskGroupTests: BinTestCase, @unchecked Sendable {
     @Test func validateEmptyComponentsReturnsEmpty() async throws {
         defer { await tearDown() }
 
-        await manager.update(delegate: self)
+        await manager.update(delegate: recorder)
 
         let results = try await manager.validate(components: [])
 
         #expect(results.isEmpty)
-    }
-}
-
-extension ValidateTaskGroupTests: AudioUnitCacheManagerDelegate {
-    func handleAudioUnitCacheManager(event: AudioUnitCacheEvent) async {
-        receivedEvents.append(event)
     }
 }
 

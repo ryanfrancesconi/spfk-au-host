@@ -11,21 +11,24 @@ import Testing
 @testable import SPFKAUHost
 
 @Suite(.serialized, .tags(.development, .slow, .realtime))
-final class AudioUnitCacheDevelopmentTests: BinTestCase, @unchecked Sendable {
+final class AudioUnitCacheDevelopmentTests: BinTestCase {
     lazy var manager = AudioUnitCacheManager(cachesDirectory: bin)
+
+    /// Held here because the manager keeps its delegate weakly.
+    private let delegate = LoggingCacheDelegate()
 
     @Test
     func createCache() async throws {
         deleteBinOnExit = true
 
-        await manager.update(delegate: self)
+        await manager.update(delegate: delegate)
         await manager.update(cacheURL: nil) // updates to default
 
         try await manager.createCache()
     }
 }
 
-extension AudioUnitCacheDevelopmentTests: AudioUnitCacheManagerDelegate {
+private final class LoggingCacheDelegate: AudioUnitCacheManagerDelegate {
     func handleAudioUnitCacheManager(event: AudioUnitCacheEvent) async {
         Log.default(event)
     }

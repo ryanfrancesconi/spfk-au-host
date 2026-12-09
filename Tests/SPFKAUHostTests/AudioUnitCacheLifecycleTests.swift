@@ -12,7 +12,7 @@ import Testing
 /// Scans run against a component list the test controls and a validator that touches no plugin,
 /// so a lifecycle test validates nothing real.
 @Suite(.serialized, .tags(.file, .audioUnit))
-final class AudioUnitCacheLifecycleTests: BinTestCase, @unchecked Sendable {
+final class AudioUnitCacheLifecycleTests: BinTestCase {
     lazy var manager = AudioUnitCacheManager(cachesDirectory: bin)
     let recorder = EventRecorder()
     let validated = Locked<[String]>([])
@@ -354,6 +354,11 @@ final class Locked<Value>: @unchecked Sendable {
     func mutate(_ body: (inout Value) -> Void) {
         lock.withLock { body(&_value) }
     }
+}
+
+/// A delegate for a test that needs one set but checks none of its events.
+final class IgnoringCacheDelegate: AudioUnitCacheManagerDelegate {
+    func handleAudioUnitCacheManager(event: AudioUnitCacheEvent) async {}
 }
 
 final class EventRecorder: AudioUnitCacheManagerDelegate, @unchecked Sendable {

@@ -12,8 +12,11 @@ import Testing
 @testable import SPFKAUHost
 
 @Suite(.tags(.file))
-final class AudioUnitCacheTests: BinTestCase, @unchecked Sendable {
+final class AudioUnitCacheTests: BinTestCase {
     lazy var manager = AudioUnitCacheManager(cachesDirectory: bin)
+
+    /// Held here because the manager keeps its delegate weakly.
+    private let delegate = IgnoringCacheDelegate()
 
     override init() async {
         await super.init()
@@ -160,7 +163,7 @@ final class AudioUnitCacheTests: BinTestCase, @unchecked Sendable {
     @Test func writeCacheRoundTripsTheReason() async throws {
         defer { await tearDown() }
 
-        await manager.update(delegate: self)
+        await manager.update(delegate: delegate)
         await manager.update(cacheURL: nil)
 
         let desc = AudioComponentDescription(
@@ -250,7 +253,7 @@ final class AudioUnitCacheTests: BinTestCase, @unchecked Sendable {
     @Test func writeCacheRoundTrip() async throws {
         defer { await tearDown() }
 
-        await manager.update(delegate: self)
+        await manager.update(delegate: delegate)
         await manager.update(cacheURL: nil)
 
         let desc = AudioComponentDescription(
@@ -297,7 +300,7 @@ final class AudioUnitCacheTests: BinTestCase, @unchecked Sendable {
     @Test func writeCacheSerializesJSON() async throws {
         defer { await tearDown() }
 
-        await manager.update(delegate: self)
+        await manager.update(delegate: delegate)
         await manager.update(cacheURL: nil)
 
         let desc = AudioComponentDescription(
@@ -339,7 +342,7 @@ final class AudioUnitCacheTests: BinTestCase, @unchecked Sendable {
     @Test func removeCache() async throws {
         defer { await tearDown() }
 
-        await manager.update(delegate: self)
+        await manager.update(delegate: delegate)
         await manager.update(cacheURL: nil)
 
         let cacheURL = await manager.cacheURL
@@ -358,7 +361,7 @@ final class AudioUnitCacheTests: BinTestCase, @unchecked Sendable {
     @Test func loadSetsComponentCollectionAndStartsObservation() async throws {
         defer { await tearDown() }
 
-        await manager.update(delegate: self)
+        await manager.update(delegate: delegate)
 
         let cacheURL = bin.appendingPathComponent("AudioUnitCache.json")
         try cacheJSON.write(to: cacheURL, atomically: true, encoding: .utf8)
@@ -377,7 +380,7 @@ final class AudioUnitCacheTests: BinTestCase, @unchecked Sendable {
     @Test func disposeStopsObservationAndAllowsReload() async throws {
         defer { await tearDown() }
 
-        await manager.update(delegate: self)
+        await manager.update(delegate: delegate)
 
         let cacheURL = bin.appendingPathComponent("AudioUnitCache.json")
         try cacheJSON.write(to: cacheURL, atomically: true, encoding: .utf8)
@@ -418,7 +421,7 @@ final class AudioUnitCacheTests: BinTestCase, @unchecked Sendable {
     @Test func updateCacheNoOpWhenUIDsUnchanged() async throws {
         defer { await tearDown() }
 
-        await manager.update(delegate: self)
+        await manager.update(delegate: delegate)
         await manager.update(cacheURL: nil)
 
         let systemUIDs = AudioUnitCacheManager.compatibleComponents
@@ -454,7 +457,7 @@ final class AudioUnitCacheTests: BinTestCase, @unchecked Sendable {
     @Test func updateCacheRemovesStaleEntry() async throws {
         defer { await tearDown() }
 
-        await manager.update(delegate: self)
+        await manager.update(delegate: delegate)
         await manager.update(cacheURL: nil)
 
         // Fake UID built from known 32-bit constants whose hex encodes cleanly
@@ -511,8 +514,4 @@ final class AudioUnitCacheTests: BinTestCase, @unchecked Sendable {
         let items = values.map { "\"\($0)\"" }.joined(separator: ", ")
         return "[\(items)]"
     }
-}
-
-extension AudioUnitCacheTests: AudioUnitCacheManagerDelegate {
-    func handleAudioUnitCacheManager(event: AudioUnitCacheEvent) async {}
 }

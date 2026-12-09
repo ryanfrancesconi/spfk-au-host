@@ -2,6 +2,7 @@
 
 import AVFoundation
 import Foundation
+import os
 import SPFKAudioBase
 import SPFKAUHost
 import SPFKBase
@@ -11,23 +12,36 @@ import SPFKAUHostTesting
 
 /// Records what was connected, and runs a hook inside the next connection - the suspension a
 /// concurrent `updateIO`/`dispose` reenters the actor through.
-final class RecordingChainDelegate: AudioUnitChainDelegate, @unchecked Sendable {
+final class RecordingChainDelegate: AudioUnitChainDelegate {
+    private struct State {
+        var interpose: (@Sendable () async throws -> Void)?
+        var connections: [(AVAudioNode, AVAudioNode)] = []
+    }
+
     private let content = AudioUnitTestContent()
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     /// Runs once, inside the next `connectAndAttach`, before the connection is recorded.
-    var interposeOnNextConnect: (() async throws -> Void)?
+    var interposeOnNextConnect: (@Sendable () async throws -> Void)? {
+        get { state.withLock { $0.interpose } }
+        set { state.withLock { $0.interpose = newValue } }
+    }
 
-    var connections: [(AVAudioNode, AVAudioNode)] = []
+    var connections: [(AVAudioNode, AVAudioNode)] {
+        get { state.withLock { $0.connections } }
+        set { state.withLock { $0.connections = newValue } }
+    }
 
     func audioUnitChain(_ audioUnitChain: AudioUnitChain, event: AudioUnitChainEvent) async {}
 
     func connectAndAttach(_ node1: AVAudioNode, to node2: AVAudioNode, format: AVAudioFormat?) async throws {
-        if let hook = interposeOnNextConnect {
-            interposeOnNextConnect = nil
-            try await hook()
+        let hook = state.withLock { state in
+            defer { state.interpose = nil }
+            return state.interpose
         }
+        try await hook?()
 
-        connections.append((node1, node2))
+        state.withLock { $0.connections.append((node1, node2)) }
     }
 
     var availableAudioUnitComponents: [AVAudioUnitComponent]? {

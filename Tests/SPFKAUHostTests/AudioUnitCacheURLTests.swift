@@ -10,7 +10,7 @@ import Testing
 /// The cache directory and the cache URL are set by two separate calls, and a host has no
 /// reason to know which order they need to happen in.
 @Suite(.tags(.file))
-final class AudioUnitCacheURLTests: BinTestCase, @unchecked Sendable {
+final class AudioUnitCacheURLTests: BinTestCase {
     override init() async {
         await super.init()
     }

@@ -9,7 +9,7 @@ import Testing
 
 @Suite(.serialized)
 struct AudioEngineNodeDetachTests {
-    private final class DetachableNode: AudioEngineNode, @unchecked Sendable {
+    private final class DetachableNode: AudioEngineNode {
         let mixer = AVAudioMixerNode()
 
         var inputNode: AVAudioNode? { mixer }

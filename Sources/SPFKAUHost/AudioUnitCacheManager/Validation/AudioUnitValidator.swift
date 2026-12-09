@@ -2,6 +2,7 @@
 
 @preconcurrency import AudioToolbox
 import AVFoundation
+import os
 import SPFKBase
 import SPFKUtils
 
@@ -217,16 +218,19 @@ public class AudioUnitValidator {
 }
 
 /// A validation's continuation, resumed once by whichever of the callback and cancellation comes first.
-private final class PendingValidation: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<AudioUnitValidator.ValidationResult, Never>?
-    private var isFinished = false
+private final class PendingValidation: Sendable {
+    private struct State: Sendable {
+        var continuation: CheckedContinuation<AudioUnitValidator.ValidationResult, Never>?
+        var isFinished = false
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     /// Returns false, having resumed `continuation` with `.unknown`, when cancellation came first.
     func store(_ continuation: CheckedContinuation<AudioUnitValidator.ValidationResult, Never>) -> Bool {
-        let isFinished = lock.withLock {
-            if !self.isFinished { self.continuation = continuation }
-            return self.isFinished
+        let isFinished = state.withLock { state in
+            if !state.isFinished { state.continuation = continuation }
+            return state.isFinished
         }
 
         if isFinished {
@@ -237,10 +241,10 @@ private final class PendingValidation: @unchecked Sendable {
     }
 
     func resume(returning result: AudioUnitValidator.ValidationResult) {
-        let continuation = lock.withLock {
-            isFinished = true
-            defer { self.continuation = nil }
-            return self.continuation
+        let continuation = state.withLock { state in
+            state.isFinished = true
+            defer { state.continuation = nil }
+            return state.continuation
         }
 
         continuation?.resume(returning: result)

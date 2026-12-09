@@ -60,19 +60,21 @@ struct AudioUnitHostingRaceTests {
     }
 
     @Test func invalidatingTheObjectEndsTheWait() async {
-        let object = UncheckedBox(value: NSObject())
-        let waiting = Task { await waitForInvalidation(of: object.value) }
+        let object = NSObject()
+        let target = ObjectIdentifier(object)
+        let waiting = Task { await waitForInvalidation(of: target) }
 
-        await postUntilFinished(waiting, object: object.value)
+        await postUntilFinished(waiting, object: object)
     }
 
     @Test func invalidatingAnotherObjectDoesNotEndTheWait() async throws {
-        let object = UncheckedBox(value: NSObject())
+        let object = NSObject()
+        let target = ObjectIdentifier(object)
         let other = NSObject()
         let ended = OSAllocatedUnfairLock(initialState: false)
 
         let waiting = Task {
-            await waitForInvalidation(of: object.value)
+            await waitForInvalidation(of: target)
             ended.withLock { $0 = true }
         }
 
@@ -86,6 +88,9 @@ struct AudioUnitHostingRaceTests {
         waiting.cancel()
         await waiting.value
         #expect(ended.withLock { $0 } == true)
+
+        // A freed `object` could lend its address, and so its identifier, to `other`.
+        withExtendedLifetime(object) {}
     }
 
     /// The observer is added once the wait starts, so a single post can land before it: repeat

@@ -11,30 +11,29 @@ import SPFKBase
 /// For Apple's async AU calls, which never return when the AU's hosting process dies mid-call. A task
 /// group cannot race one, since it waits for every child, so the loser is cancelled and left behind.
 func firstToFinish<T>(
-    _ operation: @escaping @Sendable () async throws -> T,
-    or abandon: @escaping @Sendable () async throws -> T
-) async throws -> T {
-    let boxed: UncheckedBox<T> = try await withCheckedThrowingContinuation { continuation in
+    _ operation: @escaping @Sendable () async throws -> sending T,
+    or abandon: @escaping @Sendable () async throws -> sending T
+) async throws -> sending T {
+    try await withCheckedThrowingContinuation { continuation in
         let gate = ResumeOnce(continuation)
 
         gate.hold([operation, abandon].map { body in
             Task {
                 do {
-                    try await gate.resume(with: .success(UncheckedBox(value: body())))
+                    try await gate.resume(with: .success(body()))
                 } catch {
                     gate.resume(with: .failure(error))
                 }
             }
         })
     }
-
-    return boxed.value
 }
 
-/// Returns when `object` is reported invalidated -- its hosting process died or dropped the
-/// connection -- or when the calling task is cancelled.
-func waitForInvalidation(of object: AnyObject) async {
-    let wait = InvalidationWait(target: ObjectIdentifier(object))
+/// Returns when the object `target` identifies is reported invalidated -- its hosting process died
+/// or dropped the connection -- or when the calling task is cancelled. The caller keeps the object
+/// alive for the wait, so its identifier is not reused.
+func waitForInvalidation(of target: ObjectIdentifier) async {
+    let wait = InvalidationWait(target: target)
 
     await withTaskCancellationHandler {
         await withCheckedContinuation { wait.start($0) }
@@ -43,23 +42,18 @@ func waitForInvalidation(of object: AnyObject) async {
     }
 }
 
-/// Carries a value from the task that made it to the one awaiting it, and is never shared.
-struct UncheckedBox<T>: @unchecked Sendable {
-    let value: T
-}
-
 // MARK: -
 
 /// Resumes a continuation once, from whichever task gets there first, and cancels the rest.
 private final class ResumeOnce<T>: Sendable {
     private struct State: Sendable {
-        var continuation: CheckedContinuation<UncheckedBox<T>, Error>?
+        var continuation: CheckedContinuation<T, Error>?
         var tasks: [Task<Void, Never>] = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
 
-    init(_ continuation: CheckedContinuation<UncheckedBox<T>, Error>) {
+    init(_ continuation: CheckedContinuation<T, Error>) {
         state = OSAllocatedUnfairLock(initialState: State(continuation: continuation))
     }
 
@@ -72,7 +66,7 @@ private final class ResumeOnce<T>: Sendable {
         if isResumed { tasks.forEach { $0.cancel() } }
     }
 
-    func resume(with result: Result<UncheckedBox<T>, Error>) {
+    func resume(with result: sending Result<T, Error>) {
         let (continuation, tasks) = state.withLock { state in
             defer { state = State(continuation: nil) }
             return (state.continuation, state.tasks)
@@ -154,14 +148,14 @@ extension AUAudioUnit {
     /// ``viewRequestTimeout`` passes first -- either of which leaves Apple's call waiting forever.
     @MainActor
     public func requestViewControllerUnlessInvalidated() async -> NSViewController? {
-        let unit = UncheckedBox(value: self)
+        let target = ObjectIdentifier(self)
 
         do {
             return try await firstToFinish {
-                @MainActor in await unit.value.requestViewController()
+                @MainActor in await self.requestViewController()
             } or: {
                 try await firstToFinish {
-                    await waitForInvalidation(of: unit.value)
+                    await waitForInvalidation(of: target)
                     return nil
                 } or: {
                     try await Task.sleep(for: Self.viewRequestTimeout)

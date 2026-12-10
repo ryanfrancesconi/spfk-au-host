@@ -6,7 +6,7 @@ import Foundation
 import os
 import SPFKBase
 
-/// Returns what `operation` produces, unless `abandon` finishes first.
+/// Returns what `operation` produces, unless `abandon` finishes first or the caller is cancelled.
 ///
 /// For Apple's async AU calls, which never return when the AU's hosting process dies mid-call. A task
 /// group cannot race one, since it waits for every child, so the loser is cancelled and left behind.
@@ -14,18 +14,27 @@ func firstToFinish<T>(
     _ operation: @escaping @Sendable () async throws -> sending T,
     or abandon: @escaping @Sendable () async throws -> sending T
 ) async throws -> sending T {
-    try await withCheckedThrowingContinuation { continuation in
-        let gate = ResumeOnce(continuation)
+    let gate = ResumeOnce<T>()
 
-        gate.hold([operation, abandon].map { body in
-            Task {
-                do {
-                    try await gate.resume(with: .success(body()))
-                } catch {
-                    gate.resume(with: .failure(error))
-                }
+    return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+            guard gate.start(continuation) else {
+                continuation.resume(throwing: CancellationError())
+                return
             }
-        })
+
+            gate.hold([operation, abandon].map { body in
+                Task {
+                    do {
+                        try await gate.resume(with: .success(body()))
+                    } catch {
+                        gate.resume(with: .failure(error))
+                    }
+                }
+            })
+        }
+    } onCancel: {
+        gate.resume(with: .failure(CancellationError()))
     }
 }
 
@@ -49,18 +58,24 @@ private final class ResumeOnce<T>: Sendable {
     private struct State: Sendable {
         var continuation: CheckedContinuation<T, Error>?
         var tasks: [Task<Void, Never>] = []
+        var isFinished = false
     }
 
-    private let state: OSAllocatedUnfairLock<State>
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
-    init(_ continuation: CheckedContinuation<T, Error>) {
-        state = OSAllocatedUnfairLock(initialState: State(continuation: continuation))
+    /// Stores `continuation`, returning `false` if the race already finished (its caller was cancelled
+    /// before it started).
+    func start(_ continuation: CheckedContinuation<T, Error>) -> Bool {
+        state.withLock { state in
+            if !state.isFinished { state.continuation = continuation }
+            return !state.isFinished
+        }
     }
 
     func hold(_ tasks: [Task<Void, Never>]) {
         let isResumed = state.withLock { state in
-            if state.continuation != nil { state.tasks = tasks }
-            return state.continuation == nil
+            if !state.isFinished { state.tasks = tasks }
+            return state.isFinished
         }
 
         if isResumed { tasks.forEach { $0.cancel() } }
@@ -68,7 +83,7 @@ private final class ResumeOnce<T>: Sendable {
 
     func resume(with result: sending Result<T, Error>) {
         let (continuation, tasks) = state.withLock { state in
-            defer { state = State(continuation: nil) }
+            defer { state = State(isFinished: true) }
             return (state.continuation, state.tasks)
         }
 

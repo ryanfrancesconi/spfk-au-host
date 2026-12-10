@@ -17,11 +17,6 @@ public actor AudioUnitChain {
     /// last node in chain, generally a mixer or some kind of output
     public var output: AVAudioNode?
 
-    /// The available Audio Unit components provided by the delegate.
-    public var availableAudioUnitComponents: [AVAudioUnitComponent] {
-        delegate?.availableAudioUnitComponents ?? []
-    }
-
     /// The actor managing the effects slot array and per-slot state.
     public var data: AudioUnitChainData
 

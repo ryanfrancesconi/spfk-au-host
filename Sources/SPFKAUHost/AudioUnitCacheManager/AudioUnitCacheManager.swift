@@ -204,6 +204,8 @@ public actor AudioUnitCacheManager {
         if let scanTask {
             scanTask.cancel()
             _ = await scanTask.result
+            // runScan clears it too, but may resume after this returns.
+            if self.scanTask == scanTask { self.scanTask = nil }
         }
 
         componentCollection = nil

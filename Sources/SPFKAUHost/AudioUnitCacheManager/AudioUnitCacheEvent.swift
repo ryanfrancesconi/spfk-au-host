@@ -19,6 +19,7 @@ public enum AudioUnitCacheEvent: Sendable {
     /// An error occurred that the user should be notified about
     case error(any Error)
 
-    /// Emitted after a full validation scan completes if any components failed validation.
+    /// Emitted once a scan has ended, if any components failed validation. A delegate may
+    /// hold it (a modal report) without holding the scan open.
     case validationComplete(failed: [ComponentValidationResult])
 }

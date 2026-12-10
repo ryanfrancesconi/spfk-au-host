@@ -158,24 +158,25 @@ extension AudioUnitCacheManager {
     /// Validates every system AU and rewrites the cache. `forceExternal` has `auval` decide each
     /// third-party plugin rather than accept the system's stored verdict.
     public func createCache(forceExternal: Bool = false) async throws {
-        try await runScan { [self] in try await performCreateCache(forceExternal: forceExternal) }
+        let failed = try await runScan { [self] in try await performCreateCache(forceExternal: forceExternal) }
+        await sendValidationReport(failed: failed)
         try await updateCacheIfRegistrationChanged()
     }
 
-    private func performCreateCache(forceExternal: Bool) async throws {
+    /// Returns the components that did not pass, for the report sent once the scan has ended.
+    private func performCreateCache(forceExternal: Bool) async throws -> [ComponentValidationResult] {
         // Left in for measuring a scan; logs only when PhaseTrace is enabled.
         var trace = PhaseTrace("AUTRACE")
 
         await send(event: .cachingStarted)
 
-        // preserve previous enabled values...
-
-        let previousCollection = componentCollection
-
         let components = cachedCompatibleComponents()
         let componentUIDs = Set(components.map(\.audioComponentDescription.uid))
         let results = try await validate(components: components, forceExternal: forceExternal)
         trace.mark("full scan validated \(components.count) AU(s)\(forceExternal ? " with auval" : "")")
+
+        // Read after the scan's awaits, so enabled flags changed during it carry over.
+        let previousCollection = componentCollection
 
         update(componentCollection: ComponentCollection(results: results))
         cachedComponentUIDs = componentUIDs
@@ -190,10 +191,12 @@ extension AudioUnitCacheManager {
 
         await send(event: .cacheUpdated)
 
-        let failed = componentCollection?.failedEffects ?? []
-        if !failed.isEmpty {
-            await send(event: .validationComplete(failed: failed))
-        }
+        return componentCollection?.failedEffects ?? []
+    }
+
+    private func sendValidationReport(failed: [ComponentValidationResult]) async {
+        guard !failed.isEmpty else { return }
+        await send(event: .validationComplete(failed: failed))
     }
 
     // MARK: - Writing
@@ -257,11 +260,13 @@ extension AudioUnitCacheManager {
     /// Incrementally updates the cache to the system's current components.
     /// Validates only components added or updated since the cache was written, and removes stale entries.
     func updateCache() async throws {
-        try await runScan { [self] in try await performUpdateCache() }
+        let failed = try await runScan { [self] in try await performUpdateCache() }
+        await sendValidationReport(failed: failed)
         try await updateCacheIfRegistrationChanged()
     }
 
-    private func performUpdateCache() async throws {
+    /// Returns the components that did not pass, or none when nothing changed.
+    private func performUpdateCache() async throws -> [ComponentValidationResult] {
         let freshComponents = cachedCompatibleComponents()
         let systemUIDs = Set(freshComponents.map(\.audioComponentDescription.uid))
 
@@ -269,20 +274,14 @@ extension AudioUnitCacheManager {
 
         guard systemUIDs != cachedComponentUIDs || !updatedUIDs.isEmpty else {
             Log.debug("*AU components unchanged, skipping rescan")
-            return
+            return []
         }
 
         let previousUIDs = cachedComponentUIDs ?? []
         let newUIDs = systemUIDs.subtracting(previousUIDs).union(updatedUIDs)
         let removedUIDs = previousUIDs.subtracting(systemUIDs)
 
-        // Mutate a local copy; componentCollection setter is private to its defining file
-        var updated = componentCollection
-
-        if !removedUIDs.isEmpty {
-            updated?.remove(uids: removedUIDs)
-            Log.debug("*AU removed \(removedUIDs.count) stale AU(s)")
-        }
+        var newResults: [ComponentValidationResult] = []
 
         if !newUIDs.isEmpty {
             let newComponents = freshComponents.filter { newUIDs.contains($0.audioComponentDescription.uid) }
@@ -293,11 +292,20 @@ extension AudioUnitCacheManager {
             }
 
             var trace = PhaseTrace("AUTRACE")
-            let newResults = try await validate(components: newComponents)
+            newResults = try await validate(components: newComponents)
             trace.mark("update validated \(newComponents.count) new or updated AU(s)")
-            for result in newResults {
-                updated?.insert(result: result)
-            }
+        }
+
+        // Copied after the scan's awaits, so changes made during it are kept.
+        var updated = componentCollection
+
+        if !removedUIDs.isEmpty {
+            updated?.remove(uids: removedUIDs)
+            Log.debug("*AU removed \(removedUIDs.count) stale AU(s)")
+        }
+
+        for result in newResults {
+            updated?.insert(result: result)
         }
 
         update(componentCollection: updated)
@@ -306,10 +314,7 @@ extension AudioUnitCacheManager {
         try await writeCache(componentUIDs: systemUIDs)
         await send(event: .cacheUpdated)
 
-        let failed = componentCollection?.failedEffects ?? []
-        if !failed.isEmpty {
-            await send(event: .validationComplete(failed: failed))
-        }
+        return componentCollection?.failedEffects ?? []
     }
 
     /// Catches up with a registration change that arrived while a scan was running.

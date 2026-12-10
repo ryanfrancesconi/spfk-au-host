@@ -46,10 +46,10 @@ actors; their delegates are `Sendable` and receive `async` callbacks. Instantiat
 against a timeout, and `requestViewControllerUnlessInvalidated()` against a timeout and the unit's
 invalidation, because Apple's calls never return when the hosting process dies. `validate(components:)` runs
 in the caller's task, so cancelling the caller cancels the validations in flight. `createCache`
-scans in a task of its own, which cancelling the caller does not stop; end it with `cancelScan()` or
-`dispose()`. `HostAUState` publishes a snapshot of the transport to each attached unit through a
-triple buffer: neither the publisher nor the render thread waits, and the render side, written in C,
-neither allocates nor frees.
+scans in a task of its own, ended by cancelling the caller, `cancelScan()` or `dispose()`.
+`HostAUState` publishes a snapshot of the transport to each attached unit through a triple buffer:
+neither the publisher nor the render thread waits, and the render side, written in C, neither
+allocates nor frees.
 
 ## Notes
 

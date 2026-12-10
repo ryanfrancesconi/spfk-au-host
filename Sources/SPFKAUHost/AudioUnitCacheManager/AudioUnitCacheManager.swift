@@ -17,13 +17,15 @@ public actor AudioUnitCacheManager {
     public var cachesDirectory: URL?
 
     /// Updates the directory used for writing the cache file.
-    public func update(cachesDirectory: URL) {
+    public func update(cachesDirectory: URL) async {
+        var creationError: Error?
+
         if !cachesDirectory.exists {
             do {
                 try cachesDirectory.createDirectory()
             } catch {
                 Log.fault(error)
-                Task { await send(event: .error(error)) }
+                creationError = error
             }
         }
 
@@ -34,6 +36,10 @@ public actor AudioUnitCacheManager {
         // update(cacheURL:) leaves cacheURL nil for good.
         if !hasExplicitCacheURL {
             cacheURL = Self.defaultCacheURL(in: cachesDirectory)
+        }
+
+        if let creationError {
+            await send(event: .error(creationError))
         }
     }
 
@@ -97,8 +103,11 @@ public actor AudioUnitCacheManager {
         componentCollection?.update(audioComponentDescription: audioComponentDescription, isEnabled: isEnabled)
     }
 
-    /// The scan in flight: a whole `createCache()` or `updateCache()`, from its first event to its last.
-    var scanTask: Task<Void, Error>?
+    /// The scan in flight: a whole `createCache()` or `updateCache()`, returning the components that failed.
+    var scanTask: Task<[ComponentValidationResult], Error>?
+
+    /// Advanced by `dispose()`, so a scan or event that began before it does not run on after it.
+    private var generation = 0
 
     // MARK: - Observation
 
@@ -163,6 +172,9 @@ public actor AudioUnitCacheManager {
 
     var cacheObservation: AudioUnitCacheObservation = .init()
 
+    /// Handles observation events one at a time; ended by `dispose()`.
+    private var observationTask: Task<Void, Never>?
+
     /// Whether the cache observation is currently active.
     var isCacheObserving: Bool { cacheObservation.isObserving }
 
@@ -173,10 +185,20 @@ public actor AudioUnitCacheManager {
         self.delegate = delegate
     }
 
+    deinit {
+        observationTask?.cancel()
+    }
+
     /// Stops observation, cancels any scan in progress, waits for it to end and releases the
-    /// component collection. `load()` may be called again afterwards.
+    /// component collection. A scan still waiting its turn does not start. `load()` may be called
+    /// again afterwards.
     public func dispose() async {
+        generation += 1
+
         cacheObservation.stop()
+        cacheObservation.eventHandler = nil
+        observationTask?.cancel()
+        observationTask = nil
         registrationChangedDuringScan = false
 
         if let scanTask {
@@ -185,22 +207,37 @@ public actor AudioUnitCacheManager {
         }
 
         componentCollection = nil
+        cachedComponentUIDs = nil
     }
 
-    /// Runs `operation` as the only scan, once any scan already in flight has ended.
-    func runScan(_ operation: @escaping @Sendable () async throws -> Void) async throws {
+    /// Runs `operation` as the only scan, once any scan already in flight has ended. Cancelling
+    /// the caller cancels the scan; `dispose()` meanwhile ends it with a `CancellationError`.
+    func runScan(
+        _ operation: @escaping @Sendable () async throws -> [ComponentValidationResult]
+    ) async throws -> [ComponentValidationResult] {
+        let generation = generation
+
         while let existing = scanTask {
             _ = await existing.result
             if scanTask == existing { scanTask = nil }
         }
 
+        guard generation == self.generation else { throw CancellationError() }
+        try Task.checkCancellation()
+
         let task = Task(priority: .high) { try await operation() }
         scanTask = task
 
-        let result = await task.result
+        let result = await withTaskCancellationHandler {
+            await task.result
+        } onCancel: {
+            task.cancel()
+        }
+
         if scanTask == task { scanTask = nil }
 
-        try result.get()
+        guard generation == self.generation else { throw CancellationError() }
+        return try result.get()
     }
 
     /// Cancels any in-progress component validation scan.
@@ -238,19 +275,28 @@ public actor AudioUnitCacheManager {
     }
 
     private func startObservation() {
-        cacheObservation.eventHandler = { [weak self] event in
-            guard let self else { return }
-            Task {
-                guard case .componentRegistrationsChanged = event else {
-                    await self.invalidateCachedComponents()
-                    return
-                }
+        let (events, continuation) = AsyncStream.makeStream(of: AudioUnitCacheObservation.Event.self)
 
-                await self.handleComponentRegistrationsChanged()
+        cacheObservation.eventHandler = { continuation.yield($0) }
+
+        observationTask?.cancel()
+        observationTask = Task { [weak self] in
+            for await event in events {
+                guard let self, !Task.isCancelled else { return }
+                await self.handle(observationEvent: event)
             }
         }
 
         cacheObservation.start()
+    }
+
+    private func handle(observationEvent event: AudioUnitCacheObservation.Event) async {
+        switch event {
+        case .componentRegistrationsChanged:
+            await handleComponentRegistrationsChanged()
+        case .componentInvalidated:
+            invalidateCachedComponents()
+        }
     }
 
     func handleComponentRegistrationsChanged() async {

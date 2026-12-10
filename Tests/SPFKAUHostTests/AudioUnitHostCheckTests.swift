@@ -109,6 +109,83 @@ struct AudioUnitHostCheckTests {
         #expect(latency == unit.auAudioUnit.latency)
     }
 
+    // MARK: - A host that timed out
+
+    /// Whether a check of `unit` with an answering probe passes, polled for up to `limit`.
+    private func passesWithin(_ limit: Duration, _ unit: AVAudioUnit) async throws -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + limit
+
+        while clock.now < deadline {
+            do {
+                try await AudioUnitHostCheck.requireAnswer(from: [unit], timeout: .seconds(30)) { _ in }
+                return true
+            } catch is AudioUnitHostNotResponding {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+
+        return false
+    }
+
+    @Test func aUnitThatTimedOutIsRefusedAtOnce() async throws {
+        let unit = AVAudioUnitReverb()
+        let probes = HangingProbes([unit])
+        defer { probes.release() }
+
+        await #expect(throws: AudioUnitHostNotResponding(name: unit.name)) {
+            try await AudioUnitHostCheck.requireAnswer(from: [unit], timeout: .milliseconds(200), probe: probes.probe)
+        }
+
+        let clock = ContinuousClock()
+        let start = clock.now
+
+        // The probe would answer: only the remembered timeout refuses it.
+        await #expect(throws: AudioUnitHostNotResponding(name: unit.name)) {
+            try await AudioUnitHostCheck.requireAnswer(from: [unit], timeout: .seconds(30)) { _ in }
+        }
+        await #expect(throws: AudioUnitHostNotResponding(name: unit.name)) {
+            try await AudioUnitHostCheck.call(into: unit, timeout: .seconds(30)) {}
+        }
+
+        #expect(clock.now - start < .milliseconds(100))
+    }
+
+    @Test func aRememberedUnitIsCheckedAgainOnceItsHostAnswers() async throws {
+        let unit = AVAudioUnitReverb()
+        let probes = HangingProbes([unit])
+        defer { probes.release() }
+
+        await #expect(throws: AudioUnitHostNotResponding(name: unit.name)) {
+            try await AudioUnitHostCheck.requireAnswer(from: [unit], timeout: .milliseconds(200), probe: probes.probe)
+        }
+
+        probes.release()
+
+        #expect(try await passesWithin(.seconds(1), unit))
+    }
+
+    @Test func aRememberedUnitIsCheckedAgainOnceInvalidated() async throws {
+        let unit = AVAudioUnitReverb()
+        let probes = HangingProbes([unit])
+        defer { probes.release() }
+
+        await #expect(throws: AudioUnitHostNotResponding(name: unit.name)) {
+            try await AudioUnitHostCheck.requireAnswer(from: [unit], timeout: .milliseconds(200), probe: probes.probe)
+        }
+
+        // Posted until a check passes, since the watch may not be observing yet.
+        let poster = Task {
+            while !Task.isCancelled {
+                NotificationCenter.default.post(name: .componentInstanceInvalidation, object: unit.auAudioUnit)
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        defer { poster.cancel() }
+
+        #expect(try await passesWithin(.seconds(2), unit))
+    }
+
     @Test func noUnitsReturnsAtOnce() async throws {
         try await AudioUnitHostCheck.requireAnswer(from: [], timeout: .milliseconds(1)) { _ in
             Issue.record("probed with no units")

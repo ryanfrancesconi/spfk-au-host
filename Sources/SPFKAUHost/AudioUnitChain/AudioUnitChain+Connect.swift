@@ -120,7 +120,12 @@ extension AudioUnitChain {
 
         while true {
             let epoch = connectionEpoch
-            let effects = await data.unbypassedEffects
+
+            // A unit whose host died is left out like a bypassed one, its output disconnected
+            // first: reconnecting around a dead unit still wired in re-initializes it, which raises.
+            try await disconnectInvalidatedEffects()
+
+            let effects = await data.unbypassedEffects.filter { !InvalidatedAudioUnits.contains($0.avAudioUnit) }
 
             if try await connect(effects, input: input, output: output, epoch: epoch) { break }
 
@@ -181,6 +186,20 @@ extension AudioUnitChain {
         }
 
         return try isCurrent()
+    }
+
+    private func disconnectInvalidatedEffects() async throws {
+        let dead = await data.linkedEffects.map(\.avAudioUnit).filter {
+            $0.engine != nil && InvalidatedAudioUnits.contains($0)
+        }
+
+        guard dead.isNotEmpty else { return }
+
+        try await performGraphWork {
+            for unit in dead where unit.engine != nil {
+                try unit.disconnectOutput()
+            }
+        }
     }
 
     private func connect(_ firstNode: AVAudioNode, to secondNode: AVAudioNode) async throws {

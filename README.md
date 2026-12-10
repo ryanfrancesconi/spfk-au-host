@@ -50,8 +50,10 @@ whose hosting process timed out or dropped its connection throws rather than ret
 restored unit's state is set on a thread of its own, raced against a timeout and the unit's
 invalidation. Connections, allocation, reset and the state read by `snapshot()` are not bounded: a
 hung hosting process holds the thread making them, so a host guards them with
-`AudioUnitHostCheck`, which asks each out-of-process unit's host to answer first. The chain checks
-its own units that way before each change to its slots. `validate(components:)` runs
+`AudioUnitHostCheck`, which asks each out-of-process unit's host to answer first. A unit whose host
+timed out is refused at once until a probe left waiting on it returns or the unit is invalidated.
+The chain checks its own units that way before each change to its slots, and leaves units whose
+host died out of the signal path. `validate(components:)` runs
 in the caller's task, so cancelling the caller cancels the validations in flight. `createCache`
 scans in a task of its own, ended by cancelling the caller, `cancelScan()` or `dispose()`.
 `HostAUState` publishes a snapshot of the transport to each attached unit through a triple buffer:

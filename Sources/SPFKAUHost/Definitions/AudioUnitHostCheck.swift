@@ -1,5 +1,6 @@
 // Copyright Ryan Francesconi. All Rights Reserved. Revision History at https://github.com/ryanfrancesconi/spfk-au-host
 
+import AudioToolbox
 import AVFoundation
 import Foundation
 import SPFKBase
@@ -19,29 +20,46 @@ public struct AudioUnitHostNotResponding: Error, Equatable {
 public enum AudioUnitHostCheck {
     /// Returns once every unit's host has answered or been invalidated, probing them concurrently.
     ///
-    /// Throws ``AudioUnitHostNotResponding`` for the first unit whose host outlasts `timeout`.
+    /// Throws ``AudioUnitHostNotResponding`` for the first unit whose host outlasts `timeout`. That
+    /// unit is then refused at once, without waiting, until its host answers or it is invalidated.
     public static func requireAnswer(
         from units: [AVAudioUnit],
         timeout: Duration = AudioUnitHostingError.hostCallTimeout
     ) async throws {
-        try await requireAnswer(from: units, timeout: timeout) { unit in
-            _ = unit.auAudioUnit.latency
-        }
+        try await requireAnswer(from: units, timeout: timeout, probe: probe)
+    }
+
+    /// Asks the unit's host for its latency, a round trip a hung host never answers. A unit whose
+    /// host is gone fails it with an XPC connection error and is recorded as invalidated.
+    static func probe(_ unit: AVAudioUnit) {
+        var latency: Float64 = 0
+        var size = UInt32(MemoryLayout<Float64>.size)
+
+        let status = AudioUnitGetProperty(
+            unit.audioUnit, kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0, &latency, &size
+        )
+
+        let connectionLost = [CocoaError.Code.xpcConnectionInvalid, .xpcConnectionInterrupted].map { OSStatus($0.rawValue) }
+        if connectionLost.contains(status) { InvalidatedAudioUnits.record(unit) }
     }
 
     /// Makes `body`, a synchronous call into `unit`, on a thread of its own, so a hung host costs the
     /// caller `timeout` rather than its thread.
     ///
-    /// Throws ``AudioUnitHostNotResponding`` when the host outlasts `timeout`. The abandoned call can
-    /// still complete if the host later answers.
+    /// Throws ``AudioUnitHostNotResponding`` when the host outlasts `timeout`, or at once while an
+    /// earlier call or check is still waiting on it. The abandoned call can still complete if the
+    /// host later answers.
     public static func call<T: Sendable>(
         into unit: AVAudioUnit,
         timeout: Duration = AudioUnitHostingError.hostCallTimeout,
         _ body: @escaping @Sendable () throws -> T
     ) async throws -> T {
+        if let refusal = UnresponsiveAudioUnits.refusal(for: [unit]) { throw refusal }
+
         do {
             return try await boundedHostCall(into: unit, timeout: timeout, body)
         } catch AudioUnitHostingError.hostCallTimedOut {
+            UnresponsiveAudioUnits.remember(unit, name: unit.name, probe: probe)
             throw AudioUnitHostNotResponding(name: unit.name)
         }
     }
@@ -53,6 +71,8 @@ public enum AudioUnitHostCheck {
     ) async throws {
         guard units.isNotEmpty else { return }
 
+        if let refusal = UnresponsiveAudioUnits.refusal(for: units) { throw refusal }
+
         try await withThrowingTaskGroup(of: Void.self) { group in
             for unit in units {
                 group.addTask {
@@ -63,6 +83,7 @@ public enum AudioUnitHostCheck {
                         // A dead host fails its calls fast rather than holding them.
 
                     } catch AudioUnitHostingError.hostCallTimedOut {
+                        UnresponsiveAudioUnits.remember(unit, name: unit.name, probe: probe)
                         throw AudioUnitHostNotResponding(name: unit.name)
                     }
                 }

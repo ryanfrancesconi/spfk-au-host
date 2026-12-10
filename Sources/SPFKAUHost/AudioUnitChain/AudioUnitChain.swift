@@ -55,6 +55,7 @@ public actor AudioUnitChain {
         self.delegate = delegate
         self.hostAUState = hostAUState
         data = AudioUnitChainData(insertCount: AudioUnitChain.defaultInsertCount)
+        InvalidatedAudioUnits.startObserving()
     }
 
     /// Initialize the manager with an arbritary amount of inserts
@@ -63,6 +64,7 @@ public actor AudioUnitChain {
         self.hostAUState = hostAUState
 
         data = AudioUnitChainData(insertCount: inserts)
+        InvalidatedAudioUnits.startObserving()
     }
 
     /// Create a chain with the default number of inserts, input, and output nodes.
@@ -76,6 +78,7 @@ public actor AudioUnitChain {
         self.hostAUState = hostAUState
 
         data = AudioUnitChainData(insertCount: AudioUnitChain.defaultInsertCount)
+        InvalidatedAudioUnits.startObserving()
 
         try await updateIO(input: input, output: output)
     }

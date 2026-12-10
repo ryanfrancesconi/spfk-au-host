@@ -7,7 +7,7 @@ import SPFKBase
 extension AudioUnitChain {
     /// Removes all effects from the effectsChain and detach Audio Units from the engine
     public func removeEffects(reconnectChain: Bool = true) async throws {
-        try await data.removeAll()
+        try await removeAllEffects()
 
         if reconnectChain {
             try await connect()
@@ -20,7 +20,11 @@ extension AudioUnitChain {
             await delegate?.audioUnitChain(self, event: .willRemove(index: index))
         }
 
-        try await data.remove(index: index)
+        connectionEpoch &+= 1
+
+        if let removed = try await data.remove(index: index) {
+            try await dispose([removed])
+        }
 
         if reconnectChain {
             try await connect()
@@ -35,6 +39,7 @@ extension AudioUnitChain {
     public func bypassEffects(state: Bool) async throws {
         guard await data.effectsCount > 0 else { return }
 
+        connectionEpoch &+= 1
         isChainBypassed = state
 
         try await connect()
@@ -43,6 +48,8 @@ extension AudioUnitChain {
     /// Sets the bypass state of the effect at the specified index.
     public func bypassEffect(at index: Int, isBypassed: Bool, reconnectChain: Bool = true) async throws {
         await delegate?.audioUnitChain(self, event: .willBypass(index: index, isBypassed: isBypassed))
+
+        connectionEpoch &+= 1
 
         try await isBypassed ? data.bypass(index: index) : data.enable(index: index)
 
@@ -55,7 +62,18 @@ extension AudioUnitChain {
 
     /// Swaps the effects at two positions in the chain and reconnects.
     public func swapEffects(from indexA: Int, to indexB: Int) async throws {
+        connectionEpoch &+= 1
+
         try await data.swapEffects(from: indexA, to: indexB)
+
+        let moved = try await [data.effect(at: indexA), data.effect(at: indexB)].compactMap(\.self)
+
+        try await performGraphWork {
+            for effect in moved {
+                effect.avAudioUnit.auAudioUnit.reset()
+            }
+        }
+
         try await connect()
         await delegate?.audioUnitChain(self, event: .effectMoved(from: indexA, to: indexB))
     }
@@ -80,9 +98,9 @@ extension AudioUnitChain {
     /// Called from client to hook the chain together
     /// firstNode would be something like a player, and last something like a mixer that's headed
     /// to the output.
-    /// - Parameters:
-    ///   - firstNode: optional assign initial input node
-    ///   - lastNode: final output node
+    ///
+    /// A change to the effects while this is suspended restarts it from the changed list, and an
+    /// effect removed in that window is detached again if this connection re-attached it.
     public func connect() async throws {
         guard let input else {
             throw NSError(description: "input is nil - no connection will be made")
@@ -92,49 +110,15 @@ extension AudioUnitChain {
             throw NSError(description: "output is nil - no connection will be made")
         }
 
-        let unbypassedEffects = await data.unbypassedEffects
+        while true {
+            let epoch = connectionEpoch
+            let effects = await data.unbypassedEffects
 
-        try requireCurrentIO(input: input, output: output)
+            if try await connect(effects, input: input, output: output, epoch: epoch) { break }
 
-        // if there are no fx or the chain is bypassed connect input to output directly
-        if isChainBypassed || unbypassedEffects.isEmpty {
-            try await connect(input, to: output)
-            try requireCurrentIO(input: input, output: output)
-            return
+            let linked = await data.linkedEffects
+            try await dispose(effects.filter { !linked.contains($0) && $0.avAudioUnit.engine != nil })
         }
-
-        guard let firstEffect = unbypassedEffects.first else {
-            assertionFailure("the first effect shouldn't be nil here")
-            throw NSError(description: "Connection error in audio unit chain")
-        }
-
-        guard let lastEffect = unbypassedEffects.last else {
-            assertionFailure("the final effect shouldn't be nil here")
-            throw NSError(description: "Connection error in audio unit chain")
-        }
-
-        await Log.debug("🔌 Connecting \(unbypassedEffects.count) unbypassed, \(data.linkedEffects.count) total.")
-
-        // connect the input to the first effect
-        try await connect(input, to: firstEffect.avAudioUnit)
-        try requireCurrentIO(input: input, output: output)
-
-        // if there are more effects, loop and connect them
-        if unbypassedEffects.count > 1 {
-            for i in 1 ..< unbypassedEffects.count {
-                let auInput = unbypassedEffects[i - 1].avAudioUnit
-                let auOutput = unbypassedEffects[i].avAudioUnit
-
-                try await connect(auInput, to: auOutput)
-                try requireCurrentIO(input: input, output: output)
-            }
-        }
-
-        // connect the last effect (which could also be the first) to the output
-        try await connect(lastEffect.avAudioUnit, to: output)
-        try requireCurrentIO(input: input, output: output)
-
-        await data.allocateRenderResourcesIfNeeded()
 
         // NOTE: copy values out of concurrency
 
@@ -144,6 +128,53 @@ extension AudioUnitChain {
 }
 
 extension AudioUnitChain {
+    /// One pass of ``connect()``. Returns `false` when the effects changed during it.
+    private func connect(
+        _ effects: [AudioUnitDescription],
+        input: AVAudioNode,
+        output: AVAudioNode,
+        epoch: UInt64
+    ) async throws -> Bool {
+        func isCurrent() throws -> Bool {
+            try requireCurrentIO(input: input, output: output)
+            return connectionEpoch == epoch
+        }
+
+        guard try isCurrent() else { return false }
+
+        // if there are no fx or the chain is bypassed connect input to output directly
+        guard !isChainBypassed, let firstEffect = effects.first, let lastEffect = effects.last else {
+            try await connect(input, to: output)
+            return try isCurrent()
+        }
+
+        Log.debug("🔌 Connecting \(effects.count) unbypassed.")
+
+        try await connect(input, to: firstEffect.avAudioUnit)
+        guard try isCurrent() else { return false }
+
+        for (source, destination) in zip(effects, effects.dropFirst()) {
+            try await connect(source.avAudioUnit, to: destination.avAudioUnit)
+            guard try isCurrent() else { return false }
+        }
+
+        try await connect(lastEffect.avAudioUnit, to: output)
+        guard try isCurrent() else { return false }
+
+        // Allocation follows the connections: an allocated unit rejects a bus format change.
+        try await performGraphWork {
+            for effect in effects where !effect.avAudioUnit.auAudioUnit.renderResourcesAllocated {
+                do {
+                    try effect.avAudioUnit.auAudioUnit.allocateRenderResources()
+                } catch {
+                    Log.error(error)
+                }
+            }
+        }
+
+        return try isCurrent()
+    }
+
     private func connect(_ firstNode: AVAudioNode, to secondNode: AVAudioNode) async throws {
         try await delegate?.connectAndAttach(firstNode, to: secondNode, format: nil)
     }

@@ -55,7 +55,9 @@ allocates nor frees.
 
 - The cache manager and the chain hold their delegates weakly. Keep the delegate alive while either
   is in use.
-- The chain never touches an engine directly. Its delegate does every attach and connect.
+- The chain never touches an engine directly. Its delegate does every attach and connect, and the
+  chain detaches, allocates and resets its units through the delegate too, so every graph change
+  runs where the delegate makes its connections.
 - Inserts are stereo. A unit with a mono input is refused.
 - `auval` validation and the user preset folders are macOS only.
 

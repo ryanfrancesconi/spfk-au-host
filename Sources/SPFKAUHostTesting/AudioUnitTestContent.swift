@@ -69,6 +69,10 @@ extension AudioUnitTestContent: AudioUnitChainDelegate {
 
     // This is where the AVAudioEngine would perform the connection
     public func connectAndAttach(_ node1: AVAudioNode, to node2: AVAudioNode, format: AVAudioFormat?) async throws {}
+
+    public func performGraphWork(_ work: @Sendable () throws -> Void) async throws {
+        try work()
+    }
 }
 
 extension AudioUnitTestContent: AudioUnitAvailability {

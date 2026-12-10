@@ -53,7 +53,7 @@ struct AudioUnitChainDataTests {
 
     @Test func removeAllOnEmptyChainSucceeds() async throws {
         let data = AudioUnitChainData(insertCount: 3)
-        try await data.removeAll()
+        await data.removeAll()
         let count = await data.effectsCount
         #expect(count == 0)
     }

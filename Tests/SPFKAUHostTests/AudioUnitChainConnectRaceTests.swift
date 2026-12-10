@@ -44,6 +44,10 @@ final class RecordingChainDelegate: AudioUnitChainDelegate {
         state.withLock { $0.connections.append((node1, node2)) }
     }
 
+    func performGraphWork(_ work: @Sendable () throws -> Void) async throws {
+        try work()
+    }
+
     var availableAudioUnitComponents: [AVAudioUnitComponent]? {
         content.availableAudioUnitComponents
     }

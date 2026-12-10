@@ -85,18 +85,21 @@ public actor AudioUnitChainData {
         effectsChain[index]?.isBypassed = false
     }
 
-    /// Disposes and removes all effects from the chain.
-    public func removeAll() throws {
-        for i in 0 ..< effectsChain.count {
-            try remove(index: i)
-        }
+    /// Empties every slot and returns the effects removed, still attached; the caller disposes them.
+    @discardableResult
+    public func removeAll() -> [AudioUnitDescription] {
+        let removed = linkedEffects
+        effectsChain = effectsChain.map { _ in nil }
+        return removed
     }
 
-    /// Disposes and removes the effect at the given slot index.
-    public func remove(index: Int) throws {
+    /// Empties the given slot and returns its effect, still attached; the caller disposes it.
+    @discardableResult
+    public func remove(index: Int) throws -> AudioUnitDescription? {
         try check(index: index)
-        try effectsChain[index]?.dispose()
+        let removed = effectsChain[index]
         effectsChain[index] = nil
+        return removed
     }
 
     /// Sets the `AUAudioUnit.contextName` for the effect at the given slot index.
@@ -109,9 +112,6 @@ public actor AudioUnitChainData {
     public func swapEffects(from indexA: Int, to indexB: Int) throws {
         try check(index: indexA)
         try check(index: indexB)
-
-        effectsChain[indexA]?.avAudioUnit.auAudioUnit.reset()
-        effectsChain[indexB]?.avAudioUnit.auAudioUnit.reset()
 
         effectsChain.swapAt(indexA, indexB)
     }
@@ -137,25 +137,6 @@ public actor AudioUnitChainData {
 }
 
 extension AudioUnitChainData {
-    /// Resets all linked Audio Units, clearing any buffered processing state.
-    public func resetAudioUnits() {
-        for item in linkedEffects {
-            item.avAudioUnit.reset()
-        }
-    }
-
-    /// Allocates render resources for any unbypassed AUs that haven't yet allocated them.
-    public func allocateRenderResourcesIfNeeded() async {
-        for au in unbypassedAUAudioUnits where !au.renderResourcesAllocated {
-            do {
-                try au.allocateRenderResources()
-
-            } catch {
-                Log.error(error)
-            }
-        }
-    }
-
     /// Attaches every unbypassed AU to the host's musical context and transport state.
     ///
     /// Allocation is `connect`'s job and must stay there: an `AUAudioUnit` with render resources

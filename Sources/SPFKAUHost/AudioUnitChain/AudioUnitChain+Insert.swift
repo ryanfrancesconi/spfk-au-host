@@ -55,25 +55,27 @@ extension AudioUnitChain {
             throw NSError(description: "Failed to create AudioComponentDescription")
         }
 
-        try await insertAudioUnit(
+        let effect = try await insertAudioUnit(
             componentDescription: componentDescription,
             reconnectChain: reconnectChain,
             at: index
         )
 
         if let fullState = insert.fullStateDictionary {
-            if let effect = try await data.effect(at: index) {
-                effect.avAudioUnit.auAudioUnit.fullState = fullState
-            }
+            effect.avAudioUnit.auAudioUnit.fullState = fullState
         }
     }
 
     /// Create the Audio Unit at the specified index of the chain
+    ///
+    /// - Returns: the inserted effect. The slot may hold another by the time this returns, if the
+    ///   chain was changed while it was suspended.
+    @discardableResult
     public func insertAudioUnit(
         componentDescription: AudioComponentDescription,
         reconnectChain: Bool = true,
         at index: Int
-    ) async throws {
+    ) async throws -> AudioUnitDescription {
         try await data.check(index: index)
 
         await delegate?.audioUnitChain(self, event: .willInsert(index: index))
@@ -105,16 +107,18 @@ extension AudioUnitChain {
             throw NSError(description: "Failed to create audio unit from \(componentDescription)")
         }
 
-        try await insert(audioUnit: audioUnit, at: index)
+        let effect = try await insert(audioUnit: audioUnit, at: index)
 
         if reconnectChain {
             try await connect()
         }
 
         await delegate?.audioUnitChain(self, event: .didInsert(index: index))
+
+        return effect
     }
 
-    private func insert(audioUnit: AVAudioUnit, at index: Int) async throws {
+    private func insert(audioUnit: AVAudioUnit, at index: Int) async throws -> AudioUnitDescription {
         // if it has inputs, verify it supports stereo
         if audioUnit.numberOfInputs > 0 {
             guard audioUnit.inputFormat(forBus: 0).channelCount > 1 else {
@@ -130,14 +134,16 @@ extension AudioUnitChain {
         )
 
         Log.debug("* Audio Unit created at index \(index): \(desc.name ?? "")")
+
+        return desc
     }
 
     private func update(audioUnit: AudioUnitDescription, at index: Int) async throws {
         if try await data.effect(at: index) != nil {
             try await removeEffect(at: index, reconnectChain: true, sendEvent: true)
-            try await Task.sleep(seconds: 0.5) // hack
         }
 
+        connectionEpoch &+= 1
         try await data.assign(audioUnitDescription: audioUnit, to: index)
     }
 }

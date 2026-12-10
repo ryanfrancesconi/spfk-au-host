@@ -37,6 +37,10 @@ public actor AudioUnitChain {
     /// Amount of inserts available in this instance
     public internal(set) var insertCount = AudioUnitChain.defaultInsertCount
 
+    /// Moved by every change to the chain's effects, so a ``connect()`` suspended across the change
+    /// knows its list is stale.
+    var connectionEpoch: UInt64 = 0
+
     // MARK: - Initialization
 
     /// Create a chain with the default number of inserts
@@ -70,18 +74,52 @@ public actor AudioUnitChain {
     }
 
     /// Clear all linked units previous processing state. IE, Panic button.
-    public func reset() async {
-        await data.resetAudioUnits()
+    public func reset() async throws {
+        let effects = await data.linkedEffects
+
+        try await performGraphWork {
+            for effect in effects {
+                effect.avAudioUnit.reset()
+            }
+        }
     }
 
     // MARK: - Dispose
 
     /// Should be called when done with this class to release references
     public func dispose() async throws {
-        try await data.removeAll()
+        try await removeAllEffects()
         delegate = nil
         input = nil
         output = nil
+    }
+}
+
+extension AudioUnitChain {
+    /// Runs `work` through the delegate, where it makes its connections. With no delegate there are
+    /// no connections to order against, so `work` runs here.
+    func performGraphWork(_ work: @Sendable () throws -> Void) async throws {
+        if let delegate {
+            try await delegate.performGraphWork(work)
+        } else {
+            try work()
+        }
+    }
+
+    /// Detaches `effects` from the graph and clears their host blocks.
+    func dispose(_ effects: [AudioUnitDescription]) async throws {
+        guard effects.isNotEmpty else { return }
+
+        try await performGraphWork {
+            for effect in effects {
+                try effect.dispose()
+            }
+        }
+    }
+
+    func removeAllEffects() async throws {
+        connectionEpoch &+= 1
+        try await dispose(data.removeAll())
     }
 }
 

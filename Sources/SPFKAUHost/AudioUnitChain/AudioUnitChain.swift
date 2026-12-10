@@ -40,6 +40,14 @@ public actor AudioUnitChain {
     /// knows its list is stale.
     var connectionEpoch: UInt64 = 0
 
+    /// Which linked units ``requireUnitsAnswer()`` asks to answer before a slot changes.
+    var isCheckedUnit: @Sendable (AVAudioUnit) -> Bool = { $0.isOutOfProcess }
+
+    /// Throws when a unit's host does not answer.
+    var hostCheck: @Sendable ([AVAudioUnit]) async throws -> Void = { units in
+        try await AudioUnitHostCheck.requireAnswer(from: units)
+    }
+
     // MARK: - Initialization
 
     /// Create a chain with the default number of inserts
@@ -128,6 +136,8 @@ extension AudioUnitChain {
     }
 
     func removeAllEffects() async throws {
+        try await requireUnitsAnswer()
+
         connectionEpoch &+= 1
         try await dispose(data.removeAll())
     }

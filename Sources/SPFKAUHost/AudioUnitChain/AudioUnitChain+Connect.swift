@@ -16,6 +16,8 @@ extension AudioUnitChain {
 
     /// Removes the effect at the specified index from the chain.
     public func removeEffect(at index: Int, reconnectChain: Bool = true, sendEvent: Bool = true) async throws {
+        try await requireUnitsAnswer()
+
         if sendEvent {
             await delegate?.audioUnitChain(self, event: .willRemove(index: index))
         }
@@ -37,6 +39,8 @@ extension AudioUnitChain {
 
     /// Bypass entire effects chain
     public func bypassEffects(state: Bool) async throws {
+        try await requireUnitsAnswer()
+
         guard await data.effectsCount > 0 else { return }
 
         connectionEpoch &+= 1
@@ -47,6 +51,8 @@ extension AudioUnitChain {
 
     /// Sets the bypass state of the effect at the specified index.
     public func bypassEffect(at index: Int, isBypassed: Bool, reconnectChain: Bool = true) async throws {
+        try await requireUnitsAnswer()
+
         await delegate?.audioUnitChain(self, event: .willBypass(index: index, isBypassed: isBypassed))
 
         connectionEpoch &+= 1
@@ -62,6 +68,8 @@ extension AudioUnitChain {
 
     /// Swaps the effects at two positions in the chain and reconnects.
     public func swapEffects(from indexA: Int, to indexB: Int) async throws {
+        try await requireUnitsAnswer()
+
         connectionEpoch &+= 1
 
         try await data.swapEffects(from: indexA, to: indexB)

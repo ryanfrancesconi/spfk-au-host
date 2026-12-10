@@ -84,6 +84,8 @@ extension AudioUnitChain {
         reconnectChain: Bool = true,
         at index: Int
     ) async throws -> AudioUnitDescription {
+        try await requireUnitsAnswer()
+
         try await data.check(index: index)
 
         await delegate?.audioUnitChain(self, event: .willInsert(index: index))
@@ -143,6 +145,9 @@ extension AudioUnitChain {
     }
 
     private func update(audioUnit: AudioUnitDescription, at index: Int) async throws {
+        // Checked again: instantiation can hold this edit for up to `instantiationTimeout`.
+        try await requireUnitsAnswer()
+
         if try await data.effect(at: index) != nil {
             try await removeEffect(at: index, reconnectChain: true, sendEvent: true)
         }

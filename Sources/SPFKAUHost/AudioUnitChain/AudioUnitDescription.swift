@@ -45,9 +45,13 @@ public struct AudioUnitDescription: Equatable, Sendable {
     ///
     /// A bypassed insert is never connected, so it has no engine to detach from. Throwing there
     /// aborts `AudioUnitChainData.removeAll()` and leaves every later slot attached.
+    ///
+    /// The output is disconnected first: detaching a connected unit re-initializes the units after
+    /// it, which raises when their host has died and leaves this one attached.
     public func dispose() throws {
         guard avAudioUnit.engine != nil else { return }
 
+        try avAudioUnit.disconnectOutput()
         try avAudioUnit.detach()
     }
 }

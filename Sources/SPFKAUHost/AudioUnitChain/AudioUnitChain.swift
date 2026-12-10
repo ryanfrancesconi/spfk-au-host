@@ -127,11 +127,21 @@ extension AudioUnitChain {
 
         let hostAUState = hostAUState
 
+        // Every effect is detached even when one throws, so none is left in the graph.
         try await performGraphWork {
+            var firstError: (any Error)?
+
             for effect in effects {
                 hostAUState?.detach(from: effect.avAudioUnit.auAudioUnit)
-                try effect.dispose()
+
+                do {
+                    try effect.dispose()
+                } catch {
+                    firstError = firstError ?? error
+                }
             }
+
+            if let firstError { throw firstError }
         }
     }
 

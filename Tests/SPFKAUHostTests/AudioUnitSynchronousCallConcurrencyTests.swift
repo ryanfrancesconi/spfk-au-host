@@ -24,7 +24,9 @@ struct AudioUnitSynchronousCallConcurrencyTests {
 
         for _ in 0 ..< Self.callCount {
             let unit = try await AVAudioUnit.instantiate(with: AudioUnitTestContent.auDelayDesc, options: .loadOutOfProcess)
-            #expect(unit.auAudioUnit.isLoadedInProcess == false)
+            #if os(macOS)
+                #expect(unit.auAudioUnit.isLoadedInProcess == false)
+            #endif
             units.append(unit)
         }
 

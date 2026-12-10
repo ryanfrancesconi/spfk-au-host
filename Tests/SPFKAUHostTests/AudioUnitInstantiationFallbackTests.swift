@@ -10,7 +10,11 @@ import Testing
 struct AudioUnitInstantiationFallbackTests {
     private struct Refused: Error {}
 
-    private static let inProcess: AudioComponentInstantiationOptions = .loadInProcess
+    #if os(macOS)
+        private static let inProcess: AudioComponentInstantiationOptions = .loadInProcess
+    #else
+        private static let inProcess: AudioComponentInstantiationOptions = []
+    #endif
 
     /// Runs `createEffect(instantiate:)` with an out-of-process attempt that throws `outOfProcessError`,
     /// returning the options of every attempt and what the call threw, if anything.

@@ -155,6 +155,18 @@ public enum AudioUnitHostingError: Error, Equatable {
     case instantiationTimedOut
 }
 
+extension Error {
+    /// Whether this says the unit's hosting process hung or dropped its connection.
+    var isHostingFailure: Bool {
+        if self is AudioUnitHostingError { return true }
+
+        let error = self as NSError
+
+        return error.domain == NSCocoaErrorDomain
+            && [NSXPCConnectionInterrupted, NSXPCConnectionInvalid].contains(error.code)
+    }
+}
+
 #if os(macOS)
 extension AUAudioUnit {
     /// How long a view request may take before it is treated as lost.

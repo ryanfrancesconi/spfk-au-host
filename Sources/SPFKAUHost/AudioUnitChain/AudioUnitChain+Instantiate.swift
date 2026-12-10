@@ -10,8 +10,10 @@ extension AudioUnitChain {
         AVAudioUnitComponent.component(matching: componentDescription) != nil
     }
 
-    /// Will attempt to create an out of process effect first and if that fails will
-    /// return an in process.
+    /// Creates the effect out of process, or in process if the unit refuses out of process.
+    ///
+    /// A hosting process that hung or dropped its connection throws instead: loading that plugin
+    /// into the caller's own process is what out-of-process hosting exists to prevent.
     public static func createEffect(
         componentDescription: AudioComponentDescription
     ) async throws -> AVAudioUnit? {
@@ -20,12 +22,24 @@ extension AudioUnitChain {
             return nil
         }
 
-        // Try .loadOutOfProcess first
-        if let value = try? await createEffect(
-            componentDescription: componentDescription,
-            options: .loadOutOfProcess
-        ) {
-            return value
+        return try await createEffect { options in
+            try await createEffect(componentDescription: componentDescription, options: options)
+        }
+    }
+
+    /// Out of process first, then in process through the same `instantiate`, unless the
+    /// out-of-process attempt failed with a hosting failure (`isHostingFailure`).
+    static func createEffect(
+        instantiate: (AudioComponentInstantiationOptions) async throws -> AVAudioUnit?
+    ) async throws -> AVAudioUnit? {
+        do {
+            if let value = try await instantiate(.loadOutOfProcess) {
+                return value
+            }
+        } catch let error where error.isHostingFailure {
+            throw error
+        } catch {
+            Log.debug("Out-of-process instantiation failed, trying in process:", error)
         }
 
         #if os(macOS)
@@ -35,14 +49,7 @@ extension AudioUnitChain {
             let options: AudioComponentInstantiationOptions = []
         #endif
 
-        if let value = try await Self.createEffect(
-            componentDescription: componentDescription,
-            options: options
-        ) {
-            return value
-        }
-
-        return nil
+        return try await instantiate(options)
     }
 
     /// How long an instantiation may take before it is treated as lost.

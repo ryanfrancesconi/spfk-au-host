@@ -86,18 +86,10 @@ extension AudioUnitChain {
 
         switch ctype {
         case kAudioUnitType_Effect, kAudioUnitType_MusicEffect, kAudioUnitType_FormatConverter:
-            if let value = try? await Self.createEffect(
-                componentDescription: componentDescription
-            ) {
-                audioUnit = value
-            }
+            audioUnit = try await Self.createEffect(componentDescription: componentDescription)
 
         case kAudioUnitType_MusicDevice, kAudioUnitType_Generator:
-            if let value = try? await Self.createInstrument(
-                componentDescription: componentDescription
-            ) {
-                audioUnit = value
-            }
+            audioUnit = try await Self.createInstrument(componentDescription: componentDescription)
 
         default:
             throw NSError(description: "Unsupported component type of \(ctype) \(ctype.fourCC)")

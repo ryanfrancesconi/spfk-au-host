@@ -37,6 +37,9 @@ public actor AudioUnitChain {
     /// Amount of inserts available in this instance
     public internal(set) var insertCount = AudioUnitChain.defaultInsertCount
 
+    /// Given to each unit as it is inserted, before the chain connects and allocates it.
+    public let hostAUState: HostAUState?
+
     /// Moved by every change to the chain's effects, so a ``connect()`` suspended across the change
     /// knows its list is stale.
     var connectionEpoch: UInt64 = 0
@@ -44,21 +47,29 @@ public actor AudioUnitChain {
     // MARK: - Initialization
 
     /// Create a chain with the default number of inserts
-    public init(delegate: AudioUnitChainDelegate) {
+    public init(delegate: AudioUnitChainDelegate, hostAUState: HostAUState? = nil) {
         self.delegate = delegate
+        self.hostAUState = hostAUState
         data = AudioUnitChainData(insertCount: AudioUnitChain.defaultInsertCount)
     }
 
     /// Initialize the manager with an arbritary amount of inserts
-    public init(delegate: AudioUnitChainDelegate, inserts: Int) {
+    public init(delegate: AudioUnitChainDelegate, inserts: Int, hostAUState: HostAUState? = nil) {
         self.delegate = delegate
+        self.hostAUState = hostAUState
 
         data = AudioUnitChainData(insertCount: inserts)
     }
 
     /// Create a chain with the default number of inserts, input, and output nodes.
-    public init(delegate: AudioUnitChainDelegate, input: AVAudioNode, output: AVAudioNode) async throws {
+    public init(
+        delegate: AudioUnitChainDelegate,
+        input: AVAudioNode,
+        output: AVAudioNode,
+        hostAUState: HostAUState? = nil
+    ) async throws {
         self.delegate = delegate
+        self.hostAUState = hostAUState
 
         data = AudioUnitChainData(insertCount: AudioUnitChain.defaultInsertCount)
 

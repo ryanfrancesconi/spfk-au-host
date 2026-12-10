@@ -126,6 +126,10 @@ extension AudioUnitChain {
             }
         }
 
+        // Before the unit is in a slot, so no connection allocates it first: a unit may cache the
+        // blocks when its render resources are allocated.
+        hostAUState?.attach(to: audioUnit.auAudioUnit)
+
         let desc = AudioUnitDescription(avAudioUnit: audioUnit)
 
         try await update(

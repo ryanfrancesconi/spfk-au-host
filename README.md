@@ -45,8 +45,10 @@ Swift 6 language mode with strict concurrency checking. The cache manager and `A
 actors; their delegates are `Sendable` and receive `async` callbacks. Instantiation is raced
 against a timeout, and `requestViewControllerUnlessInvalidated()` against a timeout and the unit's
 invalidation, because Apple's calls never return when the hosting process dies. An instantiation
-whose hosting process timed out or dropped its connection throws rather than retrying in process.
-`validate(components:)` runs
+whose hosting process timed out or dropped its connection throws rather than retrying in process. A
+restored unit's state is set on a thread of its own, raced against a timeout and the unit's
+invalidation. Connections, allocation, reset and the state read by `snapshot()` are not bounded: a
+hung hosting process holds the thread making them. `validate(components:)` runs
 in the caller's task, so cancelling the caller cancels the validations in flight. `createCache`
 scans in a task of its own, ended by cancelling the caller, `cancelScan()` or `dispose()`.
 `HostAUState` publishes a snapshot of the transport to each attached unit through a triple buffer:

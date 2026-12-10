@@ -46,6 +46,8 @@ extension AudioUnitChain {
     }
 
     /// Inserts an audio unit from a DTO at the given index, applying any saved state.
+    ///
+    /// Throws ``AudioUnitHostingError`` when the unit's hosting process does not take the state.
     public func insertAudioUnit(
         from insert: AudioUnitInsert,
         reconnectChain: Bool = true,
@@ -61,8 +63,14 @@ extension AudioUnitChain {
             at: index
         )
 
-        if let fullState = insert.fullStateDictionary {
-            effect.avAudioUnit.auAudioUnit.fullState = fullState
+        if insert.fullStatePlistData != nil {
+            let avAudioUnit = effect.avAudioUnit
+
+            try await boundedHostCall(into: avAudioUnit) {
+                if let fullState = insert.fullStateDictionary {
+                    avAudioUnit.auAudioUnit.fullState = fullState
+                }
+            }
         }
     }
 

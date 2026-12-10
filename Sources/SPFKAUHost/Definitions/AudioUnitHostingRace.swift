@@ -1,6 +1,7 @@
 // Copyright Ryan Francesconi. All Rights Reserved. Revision History at https://github.com/ryanfrancesconi/spfk-au-host
 
 import AudioToolbox
+import AVFoundation
 import CoreAudioKit
 import Foundation
 import os
@@ -35,6 +36,32 @@ func firstToFinish<T>(
         }
     } onCancel: {
         gate.resume(with: .failure(CancellationError()))
+    }
+}
+
+/// Runs `body`, a synchronous call into `avAudioUnit`, on a thread of its own, abandoning it when
+/// the unit is invalidated or `timeout` passes first.
+///
+/// An out-of-process unit answers these calls over a synchronous XPC reply, which a hung hosting
+/// process never sends. An abandoned call keeps its thread until the process answers or dies.
+func boundedHostCall<T: Sendable>(
+    into avAudioUnit: AVAudioUnit,
+    timeout: Duration = AudioUnitHostingError.hostCallTimeout,
+    _ body: @escaping @Sendable () throws -> T
+) async throws -> T {
+    let target = ObjectIdentifier(avAudioUnit.auAudioUnit)
+
+    return try await firstToFinish {
+        try await BlockingCallAdmission.ownThread.admit(body)
+    } or: {
+        try await firstToFinish {
+            await waitForInvalidation(of: target)
+            try Task.checkCancellation()
+            throw AudioUnitHostingError.hostInvalidated
+        } or: {
+            try await Task.sleep(for: timeout)
+            throw AudioUnitHostingError.hostCallTimedOut
+        }
     }
 }
 
@@ -153,6 +180,15 @@ private final class InvalidationWait: Sendable {
 /// An AU call abandoned because its hosting process stopped answering.
 public enum AudioUnitHostingError: Error, Equatable {
     case instantiationTimedOut
+
+    /// A synchronous call into the unit outlasted ``hostCallTimeout``.
+    case hostCallTimedOut
+
+    /// The unit was invalidated during a synchronous call into it.
+    case hostInvalidated
+
+    /// How long a synchronous call into a unit may take before its host is treated as hung.
+    public static let hostCallTimeout: Duration = .seconds(5)
 }
 
 extension Error {

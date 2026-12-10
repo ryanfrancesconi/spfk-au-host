@@ -44,10 +44,12 @@ try await chain.bypassEffect(at: 0, isBypassed: true)
 Swift 6 language mode with strict concurrency checking. The cache manager and `AudioUnitChain` are
 actors; their delegates are `Sendable` and receive `async` callbacks. Instantiation and
 `requestViewControllerUnlessInvalidated()` are raced against a timeout and the unit's invalidation,
-because Apple's calls never return when a unit's hosting process dies. Validation runs in the
-caller's task, so cancelling a scan cancels the validations in flight. `HostAUState` publishes a
-snapshot of the transport to each attached unit through a triple buffer: neither the publisher nor
-the render thread waits, and the render side, written in C, neither allocates nor frees.
+because Apple's calls never return when a unit's hosting process dies. `validate(components:)` runs
+in the caller's task, so cancelling the caller cancels the validations in flight. `createCache`
+scans in a task of its own, which cancelling the caller does not stop; end it with `cancelScan()` or
+`dispose()`. `HostAUState` publishes a snapshot of the transport to each attached unit through a
+triple buffer: neither the publisher nor the render thread waits, and the render side, written in C,
+neither allocates nor frees.
 
 ## Notes
 

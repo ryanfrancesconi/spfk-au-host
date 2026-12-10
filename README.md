@@ -19,7 +19,7 @@ and running a chain of them as inserts in a signal path.
   presets kept in the same folder layout
 - `HostAUState` publishes the transport to hosted units, which compute tempo, beat position and
   transport state on the render thread at the sample time of each render. A chain given one
-  attaches each unit as it inserts it, before allocating it
+  attaches each unit as it inserts it, before allocating it, and detaches it on removal
 - Group available components by manufacturer (`AudioUnitManufacturerCollection`)
 
 ## Usage

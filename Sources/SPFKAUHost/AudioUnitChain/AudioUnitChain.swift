@@ -37,7 +37,8 @@ public actor AudioUnitChain {
     /// Amount of inserts available in this instance
     public internal(set) var insertCount = AudioUnitChain.defaultInsertCount
 
-    /// Given to each unit as it is inserted, before the chain connects and allocates it.
+    /// Given to each unit as it is inserted, before the chain connects and allocates it, and taken
+    /// back when the unit is removed.
     public let hostAUState: HostAUState?
 
     /// Moved by every change to the chain's effects, so a ``connect()`` suspended across the change
@@ -117,12 +118,15 @@ extension AudioUnitChain {
         }
     }
 
-    /// Detaches `effects` from the graph and clears their host blocks.
+    /// Takes back the host's blocks and render observer from `effects` and detaches them from the graph.
     func dispose(_ effects: [AudioUnitDescription]) async throws {
         guard effects.isNotEmpty else { return }
 
+        let hostAUState = hostAUState
+
         try await performGraphWork {
             for effect in effects {
+                hostAUState?.detach(from: effect.avAudioUnit.auAudioUnit)
                 try effect.dispose()
             }
         }

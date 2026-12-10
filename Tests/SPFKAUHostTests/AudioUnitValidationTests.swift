@@ -189,6 +189,26 @@ struct AudioUnitValidatorTests {
         #expect(ContinuousClock.now - start < .seconds(5))
     }
 
+    @Test func validationWithNoAnswerTimesOutAtTheDeadline() async {
+        let start = ContinuousClock.now
+
+        let result = await AudioUnitValidator.awaitingCallback(deadline: .milliseconds(50)) { _ in }
+
+        #expect(result.result == .timedOut)
+        #expect(ContinuousClock.now - start < .seconds(5))
+    }
+
+    @Test func validationAnsweringFirstEndsTheDeadline() async {
+        let start = ContinuousClock.now
+
+        let result = await AudioUnitValidator.awaitingCallback(deadline: .seconds(60)) { pending in
+            pending.resume(returning: AudioUnitValidator.ValidationResult(result: .passed))
+        }
+
+        #expect(result.result == .passed)
+        #expect(ContinuousClock.now - start < .seconds(5))
+    }
+
     #if os(macOS)
         @Test func auvalToolExists() {
             // On macOS, at least one of auval or auvaltool should exist

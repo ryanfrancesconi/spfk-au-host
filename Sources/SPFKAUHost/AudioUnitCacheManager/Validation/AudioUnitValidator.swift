@@ -122,24 +122,53 @@ public class AudioUnitValidator {
         }
     #endif
 
-    /// Uses AudioComponentValidateWithResults, whose `TimeOut` parameter guarantees the callback
-    /// fires within 15 seconds. Cancellation returns `.unknown` at once; the late callback is dropped.
+    /// How late the system validator's callback may be, past `systemTimeout`, before the
+    /// validation is reported as timed out without it.
+    static let systemDeadlineMargin: Duration = .seconds(5)
+
+    /// Uses AudioComponentValidateWithResults, whose `TimeOut` parameter should fire the callback
+    /// within `systemTimeout`; a callback that never comes reports `.timedOut` at a deadline of our own.
+    /// Cancellation returns `.unknown` at once; the late callback is dropped.
     static func validateWithResults(component: AVAudioUnitComponent, force: Bool = false) async -> ValidationResult {
+        await awaitingCallback(deadline: systemTimeout + systemDeadlineMargin) { pending in
+            let status = AudioComponentValidateWithResults(component.audioComponent, validateParams(force: force)) { result, details in
+                let lines = (details as NSDictionary)["Output"] as? [String] ?? []
+                pending.resume(returning: ValidationResult(result: result, outputLines: lines, timeout: systemTimeout))
+            }
+
+            if status != noErr {
+                Log.error("*AU AudioComponentValidateWithResults returned", status, "for", component.name)
+                pending.resume(returning: ValidationResult(result: .unknown))
+            }
+        }
+    }
+
+    /// Calls `start` to begin a validation that answers through `pending`, and returns the first of
+    /// its answer, `.timedOut` at `deadline`, or `.unknown` on cancellation.
+    static func awaitingCallback(
+        deadline: Duration,
+        start: (_ pending: PendingValidation) -> Void
+    ) async -> ValidationResult {
         let pending = PendingValidation()
 
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                guard pending.store(continuation) else { return }
-
-                let status = AudioComponentValidateWithResults(component.audioComponent, validateParams(force: force)) { result, details in
-                    let lines = (details as NSDictionary)["Output"] as? [String] ?? []
-                    pending.resume(returning: ValidationResult(result: result, outputLines: lines, timeout: systemTimeout))
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    do {
+                        try await Task.sleep(for: deadline)
+                    } catch {
+                        return
+                    }
+                    pending.resume(returning: ValidationResult(result: .timedOut, reason: timeoutReason(systemTimeout)))
                 }
 
-                if status != noErr {
-                    Log.error("*AU AudioComponentValidateWithResults returned", status, "for", component.name)
-                    pending.resume(returning: ValidationResult(result: .unknown))
+                let result = await withCheckedContinuation { continuation in
+                    guard pending.store(continuation) else { return }
+                    start(pending)
                 }
+
+                group.cancelAll()
+                return result
             }
         } onCancel: {
             pending.resume(returning: ValidationResult(result: .unknown))
@@ -217,32 +246,34 @@ public class AudioUnitValidator {
     #endif
 }
 
-/// A validation's continuation, resumed once by whichever of the callback and cancellation comes first.
-private final class PendingValidation: Sendable {
+/// A validation's continuation, resumed once with whichever answer comes first.
+final class PendingValidation: Sendable {
     private struct State: Sendable {
         var continuation: CheckedContinuation<AudioUnitValidator.ValidationResult, Never>?
-        var isFinished = false
+        var answer: AudioUnitValidator.ValidationResult?
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    /// Returns false, having resumed `continuation` with `.unknown`, when cancellation came first.
+    /// Returns false, having resumed `continuation` with the answer, when one came first.
     func store(_ continuation: CheckedContinuation<AudioUnitValidator.ValidationResult, Never>) -> Bool {
-        let isFinished = state.withLock { state in
-            if !state.isFinished { state.continuation = continuation }
-            return state.isFinished
+        let answer = state.withLock { state in
+            if state.answer == nil { state.continuation = continuation }
+            return state.answer
         }
 
-        if isFinished {
-            continuation.resume(returning: AudioUnitValidator.ValidationResult(result: .unknown))
+        if let answer {
+            continuation.resume(returning: answer)
         }
 
-        return !isFinished
+        return answer == nil
     }
 
+    /// Answers the validation; any answer after the first is dropped.
     func resume(returning result: AudioUnitValidator.ValidationResult) {
-        let continuation = state.withLock { state in
-            state.isFinished = true
+        let continuation = state.withLock { state -> CheckedContinuation<AudioUnitValidator.ValidationResult, Never>? in
+            guard state.answer == nil else { return nil }
+            state.answer = result
             defer { state.continuation = nil }
             return state.continuation
         }

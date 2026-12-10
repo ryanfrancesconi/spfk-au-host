@@ -29,6 +29,23 @@ public enum AudioUnitHostCheck {
         }
     }
 
+    /// Makes `body`, a synchronous call into `unit`, on a thread of its own, so a hung host costs the
+    /// caller `timeout` rather than its thread.
+    ///
+    /// Throws ``AudioUnitHostNotResponding`` when the host outlasts `timeout`. The abandoned call can
+    /// still complete if the host later answers.
+    public static func call<T: Sendable>(
+        into unit: AVAudioUnit,
+        timeout: Duration = AudioUnitHostingError.hostCallTimeout,
+        _ body: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        do {
+            return try await boundedHostCall(into: unit, timeout: timeout, body)
+        } catch AudioUnitHostingError.hostCallTimedOut {
+            throw AudioUnitHostNotResponding(name: unit.name)
+        }
+    }
+
     static func requireAnswer(
         from units: [AVAudioUnit],
         timeout: Duration,

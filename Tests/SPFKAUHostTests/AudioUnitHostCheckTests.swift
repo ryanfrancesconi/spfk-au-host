@@ -93,6 +93,22 @@ struct AudioUnitHostCheckTests {
         #expect(clock.now - start < .milliseconds(1600))
     }
 
+    @Test func aHungCallIsAbandonedAndNamesTheUnit() async throws {
+        let unit = AVAudioUnitReverb()
+        let probes = HangingProbes([unit])
+        defer { probes.release() }
+
+        await #expect(throws: AudioUnitHostNotResponding(name: unit.name)) {
+            try await AudioUnitHostCheck.call(into: unit, timeout: .milliseconds(200)) { probes.probe(unit) }
+        }
+    }
+
+    @Test func anAnsweringCallReturnsItsResult() async throws {
+        let unit = AVAudioUnitDelay()
+        let latency = try await AudioUnitHostCheck.call(into: unit, timeout: .seconds(30)) { unit.auAudioUnit.latency }
+        #expect(latency == unit.auAudioUnit.latency)
+    }
+
     @Test func noUnitsReturnsAtOnce() async throws {
         try await AudioUnitHostCheck.requireAnswer(from: [], timeout: .milliseconds(1)) { _ in
             Issue.record("probed with no units")

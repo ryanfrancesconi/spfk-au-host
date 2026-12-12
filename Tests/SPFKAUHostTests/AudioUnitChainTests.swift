@@ -111,7 +111,7 @@ final class AudioUnitChainTests: TestCaseModel {
         try await audioUnitChain.insertAudioUnit(componentDescription: AudioUnitTestContent.auFilterDesc, at: 2)
         try await audioUnitChain.bypassEffect(at: 2, isBypassed: true)
 
-        let snapshot = await audioUnitChain.snapshot()
+        let snapshot = try await audioUnitChain.snapshot()
         #expect(snapshot.inserts.count == 2)
 
         let rebuilt = AudioUnitChain(delegate: dummyEngine)
@@ -140,7 +140,7 @@ final class AudioUnitChainTests: TestCaseModel {
         try await audioUnitChain.insertAudioUnit(componentDescription: AudioUnitTestContent.auDelayDesc, at: 0)
         try await audioUnitChain.bypassEffects(state: true)
 
-        let snapshot = await audioUnitChain.snapshot()
+        let snapshot = try await audioUnitChain.snapshot()
 
         let rebuilt = AudioUnitChain(delegate: dummyEngine)
         try await rebuilt.updateIO(input: AVAudioPlayerNode(), output: AVAudioMixerNode())

@@ -1,5 +1,6 @@
 // Copyright Ryan Francesconi. All Rights Reserved. Revision History at https://github.com/ryanfrancesconi/spfk-au-host
 
+import AVFoundation
 import Foundation
 import SPFKAudioBase
 import SPFKBase
@@ -51,8 +52,40 @@ extension AudioUnitInsertSnapshot {
 
 extension AudioUnitChain {
     /// Captures the current chain state as a `Sendable` snapshot.
-    public func snapshot() async -> AudioUnitChainSnapshot {
-        data.snapshot(isChainBypassed: isChainBypassed)
+    ///
+    /// Throws ``AudioUnitHostNotResponding`` when an out-of-process unit's host does not give its
+    /// state within the timeout. The slots are those linked when the call began.
+    public func snapshot() async throws -> AudioUnitChainSnapshot {
+        let captured = data
+        let isChainBypassed = isChainBypassed
+        let read = readFullState
+        let timeout = fullStateReadTimeout
+        var states: [Int: Data] = [:]
+
+        for (index, slot) in captured.effectsChain.enumerated() {
+            guard let unit = slot?.avAudioUnit else { continue }
+
+            if isCheckedUnit(unit) {
+                states[index] = try await AudioUnitHostCheck.call(into: unit, timeout: timeout) { read(unit) }
+            } else {
+                states[index] = read(unit)
+            }
+        }
+
+        return captured.snapshot(isChainBypassed: isChainBypassed, states: states)
+    }
+
+    /// Replaces the state read ``snapshot()`` makes into each unit, and its timeout.
+    func setFullStateRead(timeout: Duration, _ read: @escaping @Sendable (AVAudioUnit) -> Data?) {
+        fullStateReadTimeout = timeout
+        readFullState = read
+    }
+
+    /// The unit's `fullState` as property list XML.
+    static func fullStatePlistData(of unit: AVAudioUnit) -> Data? {
+        guard let fullState = unit.auAudioUnit.fullState else { return nil }
+
+        return try? PropertyListSerialization.data(fromPropertyList: fullState, format: .xml, options: 0)
     }
 
     /// Reinstates a saved chain: resizes the slot array to `insertCount`, then loads the inserts.
@@ -97,26 +130,18 @@ extension AudioUnitChain {
 }
 
 extension AudioUnitChainData {
-    /// Captures all occupied slots as a `Sendable` snapshot.
-    func snapshot(isChainBypassed: Bool) -> AudioUnitChainSnapshot {
+    /// Captures all occupied slots as a `Sendable` snapshot, with each slot's state from `states`,
+    /// keyed by slot index.
+    func snapshot(isChainBypassed: Bool, states: [Int: Data]) -> AudioUnitChainSnapshot {
         let inserts: [AudioUnitInsertSnapshot] = effectsChain.enumerated().compactMap { index, slot in
             guard let slot else { return nil }
-
-            var plistData: Data?
-            if let fullState = slot.avAudioUnit.auAudioUnit.fullState {
-                plistData = try? PropertyListSerialization.data(
-                    fromPropertyList: fullState,
-                    format: .xml,
-                    options: 0
-                )
-            }
 
             return AudioUnitInsertSnapshot(
                 uid: slot.audioComponentDescription.uid,
                 index: index,
                 isBypassed: slot.isBypassed,
                 name: slot.name,
-                fullStatePlistData: plistData
+                fullStatePlistData: states[index]
             )
         }
 

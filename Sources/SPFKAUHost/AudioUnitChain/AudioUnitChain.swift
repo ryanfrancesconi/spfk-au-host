@@ -48,6 +48,10 @@ public actor AudioUnitChain {
         try await AudioUnitHostCheck.requireAnswer(from: units)
     }
 
+    /// Reads a unit's state for ``snapshot()``, bounded by `fullStateReadTimeout` for a checked unit.
+    var readFullState: @Sendable (AVAudioUnit) -> Data? = { AudioUnitChain.fullStatePlistData(of: $0) }
+    var fullStateReadTimeout: Duration = AudioUnitHostingError.hostCallTimeout
+
     // MARK: - Initialization
 
     /// Create a chain with the default number of inserts

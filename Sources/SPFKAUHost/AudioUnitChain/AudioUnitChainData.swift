@@ -4,11 +4,11 @@ import AVFoundation
 import Foundation
 import SPFKBase
 
-/// Actor managing the fixed-size effects slot array for an ``AudioUnitChain``.
+/// The effects slot array of an ``AudioUnitChain``, held in its isolation.
 ///
 /// Each slot in ``effectsChain`` is either `nil` (empty) or contains an ``AudioUnitDescription``
 /// wrapping an `AVAudioUnit`. Methods validate slot indices and throw on out-of-bounds access.
-public actor AudioUnitChainData {
+public struct AudioUnitChainData: Sendable {
     /// The fixed-size array of effect slots. `nil` entries are empty slots.
     public private(set) var effectsChain: [AudioUnitDescription?]
 
@@ -51,7 +51,7 @@ public actor AudioUnitChainData {
     }
 
     /// Assigns an ``AudioUnitDescription`` to the given slot index.
-    public func assign(audioUnitDescription: AudioUnitDescription, to index: Int) throws {
+    public mutating func assign(audioUnitDescription: AudioUnitDescription, to index: Int) throws {
         try check(index: index)
         effectsChain[index] = audioUnitDescription
     }
@@ -74,20 +74,20 @@ public actor AudioUnitChainData {
     }
 
     /// Bypasses the effect at the given slot index.
-    public func bypass(index: Int) throws {
+    public mutating func bypass(index: Int) throws {
         try check(index: index)
         effectsChain[index]?.isBypassed = true
     }
 
     /// Enables (un-bypasses) the effect at the given slot index.
-    public func enable(index: Int) throws {
+    public mutating func enable(index: Int) throws {
         try check(index: index)
         effectsChain[index]?.isBypassed = false
     }
 
     /// Empties every slot and returns the effects removed, still attached; the caller disposes them.
     @discardableResult
-    public func removeAll() -> [AudioUnitDescription] {
+    public mutating func removeAll() -> [AudioUnitDescription] {
         let removed = linkedEffects
         effectsChain = effectsChain.map { _ in nil }
         return removed
@@ -95,7 +95,7 @@ public actor AudioUnitChainData {
 
     /// Empties the given slot and returns its effect, still attached; the caller disposes it.
     @discardableResult
-    public func remove(index: Int) throws -> AudioUnitDescription? {
+    public mutating func remove(index: Int) throws -> AudioUnitDescription? {
         try check(index: index)
         let removed = effectsChain[index]
         effectsChain[index] = nil
@@ -103,13 +103,13 @@ public actor AudioUnitChainData {
     }
 
     /// Sets the `AUAudioUnit.contextName` for the effect at the given slot index.
-    public func setContextName(at index: Int, string: String?) throws {
+    public mutating func setContextName(at index: Int, string: String?) throws {
         try check(index: index)
         effectsChain[index]?.avAudioUnit.auAudioUnit.contextName = string
     }
 
     /// Swaps the effects at two slot indices, preserving each effect's bypass state.
-    public func swapEffects(from indexA: Int, to indexB: Int) throws {
+    public mutating func swapEffects(from indexA: Int, to indexB: Int) throws {
         try check(index: indexA)
         try check(index: indexB)
 
@@ -117,13 +117,13 @@ public actor AudioUnitChainData {
     }
 
     /// Appends one empty slot to the end of the effects chain.
-    public func appendSlot() {
+    public mutating func appendSlot() {
         effectsChain.append(nil)
     }
 
     /// Removes the last slot from the effects chain.
     /// - Throws: If the last slot is occupied or the chain is already at its minimum size.
-    public func removeLastSlot() throws {
+    public mutating func removeLastSlot() throws {
         guard effectsChain.count > minimumInsertCount else {
             throw NSError(description: "Cannot remove insert: chain is at minimum size of \(minimumInsertCount)")
         }

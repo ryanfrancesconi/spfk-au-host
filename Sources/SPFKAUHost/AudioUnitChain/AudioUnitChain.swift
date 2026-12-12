@@ -18,7 +18,7 @@ public actor AudioUnitChain {
     public var output: AVAudioNode?
 
     /// The actor managing the effects slot array and per-slot state.
-    public var data: AudioUnitChainData
+    public internal(set) var data: AudioUnitChainData
 
     /// The number of active effects, copied for synchronous access.
     public internal(set) var effectsCount: Int = 0
@@ -93,7 +93,7 @@ public actor AudioUnitChain {
 
     /// Clear all linked units previous processing state. IE, Panic button.
     public func reset() async throws {
-        let effects = await data.linkedEffects
+        let effects = data.linkedEffects
 
         try await performGraphWork {
             for effect in effects {
@@ -160,8 +160,8 @@ extension AudioUnitChain {
     /// A human-readable summary of the effects chain, e.g. `"2/6 Audio Units: AUDelay, AUReverb"`.
     public var effectsDescription: String {
         get async {
-            let count = await data.insertCount
-            let effects = await data.linkedEffects
+            let count = data.insertCount
+            let effects = data.linkedEffects
             let audioUnitNames: [String] = effects.compactMap(\.name)
 
             var value = "\(effects.count)/\(count) Audio Unit\(effects.pluralString)"

@@ -116,8 +116,8 @@ struct AudioUnitChainHostCheckTests {
         let input = try #require(await chain.input)
         var bypassed: [Bool] = []
 
-        for index in 0 ..< (await data.insertCount) {
-            try await bypassed.append(data.isBypassed(at: index))
+        for index in 0 ..< data.insertCount {
+            try bypassed.append(data.isBypassed(at: index))
         }
 
         return await ChainState(

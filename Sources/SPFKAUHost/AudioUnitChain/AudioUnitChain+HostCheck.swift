@@ -30,6 +30,6 @@ extension AudioUnitChain {
     }
 
     private func checkedUnits() async -> [AVAudioUnit] {
-        await data.linkedEffects.map(\.avAudioUnit).filter(isCheckedUnit)
+        data.linkedEffects.map(\.avAudioUnit).filter(isCheckedUnit)
     }
 }

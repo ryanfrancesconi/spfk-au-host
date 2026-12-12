@@ -24,7 +24,7 @@ extension AudioUnitChain {
 
         connectionEpoch &+= 1
 
-        if let removed = try await data.remove(index: index) {
+        if let removed = try data.remove(index: index) {
             try await dispose([removed])
         }
 
@@ -41,7 +41,7 @@ extension AudioUnitChain {
     public func bypassEffects(state: Bool) async throws {
         try await requireUnitsAnswer()
 
-        guard await data.effectsCount > 0 else { return }
+        guard data.effectsCount > 0 else { return }
 
         connectionEpoch &+= 1
         isChainBypassed = state
@@ -57,7 +57,7 @@ extension AudioUnitChain {
 
         connectionEpoch &+= 1
 
-        try await isBypassed ? data.bypass(index: index) : data.enable(index: index)
+        try isBypassed ? data.bypass(index: index) : data.enable(index: index)
 
         if reconnectChain {
             try await connect()
@@ -72,9 +72,9 @@ extension AudioUnitChain {
 
         connectionEpoch &+= 1
 
-        try await data.swapEffects(from: indexA, to: indexB)
+        try data.swapEffects(from: indexA, to: indexB)
 
-        let moved = try await [data.effect(at: indexA), data.effect(at: indexB)].compactMap(\.self)
+        let moved = try [data.effect(at: indexA), data.effect(at: indexB)].compactMap(\.self)
 
         try await performGraphWork {
             for effect in moved {
@@ -90,15 +90,15 @@ extension AudioUnitChain {
 
     /// Appends an empty insert slot to the end of the chain.
     public func appendInsert() async {
-        await data.appendSlot()
-        insertCount = await data.insertCount
+        data.appendSlot()
+        insertCount = data.insertCount
         await delegate?.audioUnitChain(self, event: .didAppendInsert(count: insertCount))
     }
 
     /// Removes the last insert slot if it is empty and the chain is above its minimum size.
     public func removeLastInsert() async throws {
-        try await data.removeLastSlot()
-        insertCount = await data.insertCount
+        try data.removeLastSlot()
+        insertCount = data.insertCount
         await delegate?.audioUnitChain(self, event: .didRemoveInsert(count: insertCount))
     }
 
@@ -125,18 +125,18 @@ extension AudioUnitChain {
             // first: reconnecting around a dead unit still wired in re-initializes it, which raises.
             try await disconnectInvalidatedEffects()
 
-            let effects = await data.unbypassedEffects.filter { !InvalidatedAudioUnits.contains($0.avAudioUnit) }
+            let effects = data.unbypassedEffects.filter { !InvalidatedAudioUnits.contains($0.avAudioUnit) }
 
             if try await connect(effects, input: input, output: output, epoch: epoch) { break }
 
-            let linked = await data.linkedEffects
+            let linked = data.linkedEffects
             try await dispose(effects.filter { !linked.contains($0) && $0.avAudioUnit.engine != nil })
         }
 
         // NOTE: copy values out of concurrency
 
-        effectsCount = await data.effectsCount
-        effectsLatency = await data.totalLatency
+        effectsCount = data.effectsCount
+        effectsLatency = data.totalLatency
     }
 }
 
@@ -189,7 +189,7 @@ extension AudioUnitChain {
     }
 
     private func disconnectInvalidatedEffects() async throws {
-        let dead = await data.linkedEffects.map(\.avAudioUnit).filter {
+        let dead = data.linkedEffects.map(\.avAudioUnit).filter {
             $0.engine != nil && InvalidatedAudioUnits.contains($0)
         }
 

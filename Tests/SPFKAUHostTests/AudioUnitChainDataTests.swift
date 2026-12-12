@@ -8,127 +8,127 @@ import Testing
 struct AudioUnitChainDataTests {
     @Test func checkValidIndex() async throws {
         let data = AudioUnitChainData(insertCount: 3)
-        try await data.check(index: 0)
-        try await data.check(index: 2)
+        try data.check(index: 0)
+        try data.check(index: 2)
     }
 
     @Test func checkInvalidIndexThrows() async {
         let data = AudioUnitChainData(insertCount: 3)
-        await #expect(throws: (any Error).self) {
-            try await data.check(index: 3)
+        #expect(throws: (any Error).self) {
+            try data.check(index: 3)
         }
     }
 
     @Test func checkNegativeIndexThrows() async {
         let data = AudioUnitChainData(insertCount: 3)
-        await #expect(throws: (any Error).self) {
-            try await data.check(index: -1)
+        #expect(throws: (any Error).self) {
+            try data.check(index: -1)
         }
     }
 
     @Test func effectAtEmptySlotReturnsNil() async throws {
         let data = AudioUnitChainData(insertCount: 3)
-        let effect = try await data.effect(at: 0)
+        let effect = try data.effect(at: 0)
         #expect(effect == nil)
     }
 
     @Test func effectAtInvalidIndexThrows() async {
         let data = AudioUnitChainData(insertCount: 3)
-        await #expect(throws: (any Error).self) {
-            try await data.effect(at: 5)
+        #expect(throws: (any Error).self) {
+            try data.effect(at: 5)
         }
     }
 
     @Test func latencyAtEmptySlotReturnsZero() async throws {
         let data = AudioUnitChainData(insertCount: 3)
-        let latency = try await data.latency(at: 0)
+        let latency = try data.latency(at: 0)
         #expect(latency == 0)
     }
 
     @Test func isBypassedAtEmptySlotReturnsFalse() async throws {
         let data = AudioUnitChainData(insertCount: 3)
-        let bypassed = try await data.isBypassed(at: 0)
+        let bypassed = try data.isBypassed(at: 0)
         #expect(bypassed == false)
     }
 
     @Test func removeAllOnEmptyChainSucceeds() async throws {
-        let data = AudioUnitChainData(insertCount: 3)
-        await data.removeAll()
-        let count = await data.effectsCount
+        var data = AudioUnitChainData(insertCount: 3)
+        data.removeAll()
+        let count = data.effectsCount
         #expect(count == 0)
     }
 
     @Test func removeAtEmptySlotSucceeds() async throws {
-        let data = AudioUnitChainData(insertCount: 3)
-        try await data.remove(index: 0)
-        let effect = try await data.effect(at: 0)
+        var data = AudioUnitChainData(insertCount: 3)
+        try data.remove(index: 0)
+        let effect = try data.effect(at: 0)
         #expect(effect == nil)
     }
 
     // MARK: - minimumInsertCount
 
     @Test func minimumInsertCountUnchangedAfterAppend() async {
-        let data = AudioUnitChainData(insertCount: 3)
-        await data.appendSlot()
-        let min = await data.minimumInsertCount
+        var data = AudioUnitChainData(insertCount: 3)
+        data.appendSlot()
+        let min = data.minimumInsertCount
         #expect(min == 3)
     }
 
     // MARK: - appendSlot
 
     @Test func appendSlotIncreasesCount() async {
-        let data = AudioUnitChainData(insertCount: 3)
-        await data.appendSlot()
-        let count = await data.insertCount
+        var data = AudioUnitChainData(insertCount: 3)
+        data.appendSlot()
+        let count = data.insertCount
         #expect(count == 4)
     }
 
     @Test func appendSlotAddsEmptySlot() async throws {
-        let data = AudioUnitChainData(insertCount: 3)
-        await data.appendSlot()
-        let effect = try await data.effect(at: 3)
+        var data = AudioUnitChainData(insertCount: 3)
+        data.appendSlot()
+        let effect = try data.effect(at: 3)
         #expect(effect == nil)
     }
 
     // MARK: - removeLastSlot
 
     @Test func removeLastSlotDecreasesCount() async throws {
-        let data = AudioUnitChainData(insertCount: 3)
-        await data.appendSlot()
-        try await data.removeLastSlot()
-        let count = await data.insertCount
+        var data = AudioUnitChainData(insertCount: 3)
+        data.appendSlot()
+        try data.removeLastSlot()
+        let count = data.insertCount
         #expect(count == 3)
     }
 
     @Test func removeLastSlotAtMinimumThrows() async {
-        let data = AudioUnitChainData(insertCount: 3)
-        await #expect(throws: (any Error).self) {
-            try await data.removeLastSlot()
+        var data = AudioUnitChainData(insertCount: 3)
+        #expect(throws: (any Error).self) {
+            try data.removeLastSlot()
         }
     }
 
     @Test func removeLastSlotMultipleAppendAndRemove() async throws {
-        let data = AudioUnitChainData(insertCount: 2)
-        await data.appendSlot()
-        await data.appendSlot()
-        await data.appendSlot()
-        let count = await data.insertCount
+        var data = AudioUnitChainData(insertCount: 2)
+        data.appendSlot()
+        data.appendSlot()
+        data.appendSlot()
+        let count = data.insertCount
         #expect(count == 5)
 
-        try await data.removeLastSlot()
-        try await data.removeLastSlot()
-        let countAfter = await data.insertCount
+        try data.removeLastSlot()
+        try data.removeLastSlot()
+        let countAfter = data.insertCount
         #expect(countAfter == 3)
     }
 
     @Test func removeLastSlotStopsAtMinimum() async throws {
-        let data = AudioUnitChainData(insertCount: 2)
-        await data.appendSlot()
-        try await data.removeLastSlot()
+        var data = AudioUnitChainData(insertCount: 2)
+        data.appendSlot()
+        try data.removeLastSlot()
 
         // Now at minimum
-        await #expect(throws: (any Error).self) {
-            try await data.removeLastSlot()
+        #expect(throws: (any Error).self) {
+            try data.removeLastSlot()
         }
     }
 }

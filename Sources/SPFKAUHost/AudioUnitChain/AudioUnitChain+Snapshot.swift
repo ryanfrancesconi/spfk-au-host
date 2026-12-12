@@ -52,7 +52,7 @@ extension AudioUnitInsertSnapshot {
 extension AudioUnitChain {
     /// Captures the current chain state as a `Sendable` snapshot.
     public func snapshot() async -> AudioUnitChainSnapshot {
-        await data.snapshot(isChainBypassed: isChainBypassed)
+        data.snapshot(isChainBypassed: isChainBypassed)
     }
 
     /// Reinstates a saved chain: resizes the slot array to `insertCount`, then loads the inserts.
@@ -60,7 +60,7 @@ extension AudioUnitChain {
     /// Returns each slot's failure at its own index - see `load(inserts:)`.
     @discardableResult
     public func restore(insertCount: Int, inserts: [AudioUnitInsert]) async throws -> [Error?] {
-        let currentCount = await data.insertCount
+        let currentCount = data.insertCount
 
         if insertCount > currentCount {
             for _ in currentCount ..< insertCount {

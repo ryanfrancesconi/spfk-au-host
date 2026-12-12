@@ -19,7 +19,7 @@ extension AudioUnitChain {
             return []
         }
 
-        var errors = await [Error?](repeating: nil, count: data.insertCount)
+        var errors = [Error?](repeating: nil, count: data.insertCount)
 
         for insert in inserts {
             let index = insert.index
@@ -86,7 +86,7 @@ extension AudioUnitChain {
     ) async throws -> AudioUnitDescription {
         try await requireUnitsAnswer()
 
-        try await data.check(index: index)
+        try data.check(index: index)
 
         await delegate?.audioUnitChain(self, event: .willInsert(index: index))
 
@@ -148,11 +148,11 @@ extension AudioUnitChain {
         // Checked again: instantiation can hold this edit for up to `instantiationTimeout`.
         try await requireUnitsAnswer()
 
-        if try await data.effect(at: index) != nil {
+        if try data.effect(at: index) != nil {
             try await removeEffect(at: index, reconnectChain: true, sendEvent: true)
         }
 
         connectionEpoch &+= 1
-        try await data.assign(audioUnitDescription: audioUnit, to: index)
+        try data.assign(audioUnitDescription: audioUnit, to: index)
     }
 }

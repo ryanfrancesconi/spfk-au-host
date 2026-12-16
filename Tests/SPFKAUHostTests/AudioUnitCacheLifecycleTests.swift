@@ -48,8 +48,8 @@ final class AudioUnitCacheLifecycleTests: BinTestCase {
         await manager.update(cacheURL: nil)
         await manager.update(componentProvider: { registry.value })
         await manager.update(componentValidator: { component, forceExternal in
-            forced.mutate { $0 = forceExternal }
-            validated.mutate { $0.append(component.audioComponentDescription.uid) }
+            forced.withLock { $0 = forceExternal }
+            validated.withLock { $0.append(component.audioComponentDescription.uid) }
             return ComponentValidationResult(
                 audioComponentDescription: component.audioComponentDescription,
                 component: component,
@@ -110,8 +110,8 @@ final class AudioUnitCacheLifecycleTests: BinTestCase {
 
         recorder.onEvent = { event in
             guard case .validating = event, !registered.value else { return }
-            registered.mutate { $0 = true }
-            registry.mutate { $0.append(extra) }
+            registered.withLock { $0 = true }
+            registry.withLock { $0.append(extra) }
             await manager.handleComponentRegistrationsChanged()
         }
 
@@ -259,7 +259,7 @@ final class AudioUnitCacheLifecycleTests: BinTestCase {
         let disposed = Locked(false)
         let disposal = Task {
             await manager.dispose()
-            disposed.mutate { $0 = true }
+            disposed.withLock { $0 = true }
         }
 
         try await Task.sleep(for: .milliseconds(200))
@@ -288,7 +288,7 @@ final class AudioUnitCacheLifecycleTests: BinTestCase {
         }
 
         let components = components
-        registry.mutate { $0.append(contentsOf: components[Self.initialCount ..< Self.initialCount + added]) }
+        registry.withLock { $0.append(contentsOf: components[Self.initialCount ..< Self.initialCount + added]) }
         await manager.handleComponentRegistrationsChanged()
 
         #expect(recorder.errors.isEmpty)
@@ -308,20 +308,21 @@ func poll(timeout: Duration = .seconds(5), _ condition: () async -> Bool) async 
 }
 
 /// Suspends callers of `wait()` until `open()`, ignoring cancellation as a blocking validation does.
-final class Gate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var isOpen = false
-    private var continuations: [CheckedContinuation<Void, Never>] = []
-
-    var waiting: Int {
-        lock.withLock { continuations.count }
+final class Gate: Sendable {
+    private struct State: Sendable {
+        var isOpen = false
+        var continuations: [CheckedContinuation<Void, Never>] = []
     }
+
+    private let state = Locked(State())
+
+    var waiting: Int { state.value.continuations.count }
 
     func wait() async {
         await withCheckedContinuation { continuation in
-            let resumeNow = lock.withLock {
-                if isOpen { return true }
-                continuations.append(continuation)
+            let resumeNow = state.withLock { state in
+                if state.isOpen { return true }
+                state.continuations.append(continuation)
                 return false
             }
             if resumeNow { continuation.resume() }
@@ -329,30 +330,12 @@ final class Gate: @unchecked Sendable {
     }
 
     func open() {
-        let waiting = lock.withLock {
-            isOpen = true
-            defer { continuations = [] }
-            return continuations
+        let waiting = state.withLock { state in
+            state.isOpen = true
+            defer { state.continuations = [] }
+            return state.continuations
         }
         waiting.forEach { $0.resume() }
-    }
-}
-
-/// A value shared between a test and the closures it hands the manager.
-final class Locked<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var _value: Value
-
-    init(_ value: Value) {
-        _value = value
-    }
-
-    var value: Value {
-        lock.withLock { _value }
-    }
-
-    func mutate(_ body: (inout Value) -> Void) {
-        lock.withLock { body(&_value) }
     }
 }
 
@@ -368,11 +351,11 @@ final class EventRecorder: AudioUnitCacheManagerDelegate, @unchecked Sendable {
     /// Runs inside the manager's `send`, so the scan waits for it.
     var onEvent: (@Sendable (AudioUnitCacheEvent) async -> Void)? {
         get { handler.value }
-        set { handler.mutate { $0 = newValue } }
+        set { handler.withLock { $0 = newValue } }
     }
 
     func handleAudioUnitCacheManager(event: AudioUnitCacheEvent) async {
-        events.mutate { $0.append(event) }
+        events.withLock { $0.append(event) }
         await onEvent?(event)
     }
 

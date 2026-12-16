@@ -248,11 +248,11 @@ struct AudioUnitValidatorTests {
                 forceExternal: forceExternal,
                 executable: executable,
                 system: { _ in
-                    calls.mutate { $0.append("system") }
+                    calls.withLock { $0.append("system") }
                     return AudioUnitValidator.ValidationResult(result: system)
                 },
                 external: { _, _ in
-                    calls.mutate { $0.append("external") }
+                    calls.withLock { $0.append("external") }
                     return AudioUnitValidator.ValidationResult(result: external)
                 }
             )

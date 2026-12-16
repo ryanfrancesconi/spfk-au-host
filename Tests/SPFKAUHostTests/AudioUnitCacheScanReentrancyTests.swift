@@ -28,11 +28,11 @@ extension AudioUnitCacheLifecycleTests {
         let sawCancellation = Locked(false)
 
         await manager.update(componentValidator: { component, _ in
-            started.mutate { $0 += 1 }
+            started.withLock { $0 += 1 }
             let deadline = ContinuousClock.now + .seconds(1)
             while ContinuousClock.now < deadline {
                 if Task.isCancelled {
-                    sawCancellation.mutate { $0 = true }
+                    sawCancellation.withLock { $0 = true }
                     break
                 }
                 try? await Task.sleep(for: .milliseconds(10))
@@ -83,7 +83,7 @@ extension AudioUnitCacheLifecycleTests {
         await useGatedValidator(gate)
 
         let extra = components[Self.initialCount]
-        registry.mutate { $0.append(extra) }
+        registry.withLock { $0.append(extra) }
         await manager.invalidateCachedComponents()
 
         let manager = manager
@@ -144,7 +144,7 @@ extension AudioUnitCacheLifecycleTests {
         recorder.onEvent = { event in
             guard case .validationComplete = event else { return }
             let isScanning = await manager.isScanning
-            scanningAtReport.mutate { $0 = isScanning }
+            scanningAtReport.withLock { $0 = isScanning }
         }
 
         try await manager.createCache()

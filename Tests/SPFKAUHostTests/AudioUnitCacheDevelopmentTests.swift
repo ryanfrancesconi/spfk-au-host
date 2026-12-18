@@ -4,6 +4,7 @@ import AEXML
 import AVFoundation
 import Foundation
 import SPFKBase
+import SPFKBaseTesting
 import SPFKTesting
 import SPFKUtils
 import Testing

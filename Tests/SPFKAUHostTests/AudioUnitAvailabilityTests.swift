@@ -4,6 +4,7 @@ import AVFoundation
 import Foundation
 import SPFKAUHost
 import SPFKBase
+import SPFKBaseTesting
 import SPFKTesting
 import Testing
 import SPFKAUHostTesting

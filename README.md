@@ -12,6 +12,8 @@ and running a chain of them as inserts in a signal path.
   only what was added or updated since the cache was written.
 - Pick up plugins installed or removed while the app runs
 - Validate with `auval` on macOS, for units the system does not pass or for every unit
+- `AudioUnitManager` loads that cache, keeps the list of available units current as it changes, and
+  passes its events on once the list is up to date
 - An `AudioUnitChain` actor with a fixed number of insert slots between an input and an output node.
   Insert, bypass, swap and remove by slot index; the chain reconnects after each change.
 - Snapshot and restore a chain with each unit's full state
@@ -43,7 +45,8 @@ try await chain.bypassEffect(at: 0, isBypassed: true)
 ## Concurrency
 
 Swift 6 language mode with strict concurrency checking. The cache manager and `AudioUnitChain` are
-actors; their delegates are `Sendable` and receive `async` callbacks. Instantiation is raced
+actors; their delegates are `Sendable` and receive `async` callbacks. `AudioUnitManager` is
+`@MainActor`. Instantiation is raced
 against a timeout, and `requestViewControllerUnlessInvalidated()` against a timeout and the unit's
 invalidation, because Apple's calls never return when the hosting process dies. An instantiation
 whose hosting process timed out or dropped its connection throws rather than retrying in process. A
@@ -62,8 +65,8 @@ allocates nor frees.
 
 ## Notes
 
-- The cache manager and the chain hold their delegates weakly. Keep the delegate alive while either
-  is in use.
+- The cache manager, `AudioUnitManager` and the chain hold their delegates weakly. Keep the delegate
+  alive while any of them is in use.
 - The chain never touches an engine directly. Its delegate does every attach and connect, and the
   chain detaches, allocates and resets its units through the delegate too, so every graph change
   runs where the delegate makes its connections.

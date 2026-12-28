@@ -48,9 +48,6 @@ final class EngineChainDelegate: AudioUnitChainDelegate {
         guard !withholdsGraphWork else { return }
         try work()
     }
-
-    var availableAudioUnitComponents: [AVAudioUnitComponent]? { [] }
-    var audioUnitManufacturerCollection: [AudioUnitManufacturerCollection] { [] }
 }
 
 @Suite(.serialized, .tags(.audioUnit))

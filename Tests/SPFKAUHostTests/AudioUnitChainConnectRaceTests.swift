@@ -18,7 +18,6 @@ final class RecordingChainDelegate: AudioUnitChainDelegate {
         var connections: [(AVAudioNode, AVAudioNode)] = []
     }
 
-    private let content = AudioUnitTestContent()
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     /// Runs once, inside the next `connectAndAttach`, before the connection is recorded.
@@ -46,14 +45,6 @@ final class RecordingChainDelegate: AudioUnitChainDelegate {
 
     func performGraphWork(_ work: @Sendable () throws -> Void) async throws {
         try work()
-    }
-
-    var availableAudioUnitComponents: [AVAudioUnitComponent]? {
-        content.availableAudioUnitComponents
-    }
-
-    var audioUnitManufacturerCollection: [AudioUnitManufacturerCollection] {
-        content.audioUnitManufacturerCollection
     }
 }
 

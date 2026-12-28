@@ -40,9 +40,6 @@ private final class HostCheckChainDelegate: AudioUnitChainDelegate {
         state.withLock { $0.append("graph work") }
         try await inner.performGraphWork(work)
     }
-
-    var availableAudioUnitComponents: [AVAudioUnitComponent]? { [] }
-    var audioUnitManufacturerCollection: [AudioUnitManufacturerCollection] { [] }
 }
 
 /// The units each host check was asked about, in call order.

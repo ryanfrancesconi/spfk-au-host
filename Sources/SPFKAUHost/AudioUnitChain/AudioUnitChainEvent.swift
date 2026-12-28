@@ -17,9 +17,10 @@ public enum AudioUnitChainEvent: Sendable {
 
     case effectMoved(from: Int, to: Int)
 
-    /// A slot could not be reinstated by `restore`. The slot is left empty. `name` is the saved
-    /// Audio Unit's, when the state recorded one.
-    case restoreFailed(index: Int, name: String?, error: Error)
+    /// A saved Audio Unit could not be loaded into its slot. The slot keeps it as an
+    /// ``AudioUnitFailedInsert``. `name` is the unit's, when the state recorded one, and `isRepeat`
+    /// is true when it had already failed in the chain the state was captured from.
+    case restoreFailed(index: Int, name: String?, error: Error, isRepeat: Bool)
 
     /// An empty slot was appended. `count` is the new total insert count.
     case didAppendInsert(count: Int)

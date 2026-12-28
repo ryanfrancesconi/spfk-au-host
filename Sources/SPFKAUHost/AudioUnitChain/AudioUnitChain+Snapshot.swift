@@ -29,8 +29,14 @@ public struct AudioUnitChainSnapshot: Sendable {
     /// The total number of insert slots (including empty ones).
     public let insertCount: Int
 
-    /// Snapshots of occupied slots only.
+    /// Snapshots of the slots holding a loaded unit only.
     public let inserts: [AudioUnitInsertSnapshot]
+
+    /// The slots whose unit failed to load, as they were saved, in slot order.
+    public let failedInserts: [AudioUnitFailedInsert]
+
+    /// Whether every slot is empty.
+    public var isEmpty: Bool { inserts.isEmpty && failedInserts.isEmpty }
 
     /// Whether the whole chain is out of the signal path, apart from each insert's own bypass.
     public let isChainBypassed: Bool
@@ -93,6 +99,10 @@ extension AudioUnitChain {
     /// Returns each slot's failure at its own index - see `load(inserts:)`.
     @discardableResult
     public func restore(insertCount: Int, inserts: [AudioUnitInsert]) async throws -> [Error?] {
+        try await restore(insertCount: insertCount, inserts: inserts, failedBefore: [])
+    }
+
+    private func restore(insertCount: Int, inserts: [AudioUnitInsert], failedBefore: Set<Int>) async throws -> [Error?] {
         let currentCount = data.insertCount
 
         if insertCount > currentCount {
@@ -113,13 +123,20 @@ extension AudioUnitChain {
             }
         }
 
-        return try await load(inserts: inserts)
+        return try await load(inserts: inserts, failedBefore: failedBefore)
     }
 
-    /// Reinstates a chain captured by `snapshot()`.
+    /// Reinstates a chain captured by `snapshot()`, trying the units that had failed again.
     @discardableResult
     public func restore(_ snapshot: AudioUnitChainSnapshot) async throws -> [Error?] {
-        let errors = try await restore(insertCount: snapshot.insertCount, inserts: snapshot.inserts.map(\.insert))
+        let failed = snapshot.failedInserts.map(\.insert)
+        let inserts = (snapshot.inserts.map(\.insert) + failed).sorted { $0.index < $1.index }
+
+        let errors = try await restore(
+            insertCount: snapshot.insertCount,
+            inserts: inserts,
+            failedBefore: Set(failed.map(\.index))
+        )
 
         if snapshot.isChainBypassed {
             try await bypassEffects(state: true)
@@ -130,7 +147,7 @@ extension AudioUnitChain {
 }
 
 extension AudioUnitChainData {
-    /// Captures all occupied slots as a `Sendable` snapshot, with each slot's state from `states`,
+    /// Captures all occupied and failed slots as a `Sendable` snapshot, with each slot's state from `states`,
     /// keyed by slot index.
     func snapshot(isChainBypassed: Bool, states: [Int: Data]) -> AudioUnitChainSnapshot {
         let inserts: [AudioUnitInsertSnapshot] = effectsChain.enumerated().compactMap { index, slot in
@@ -148,6 +165,7 @@ extension AudioUnitChainData {
         return AudioUnitChainSnapshot(
             insertCount: insertCount,
             inserts: inserts,
+            failedInserts: failedInserts.values.sorted { $0.insert.index < $1.insert.index },
             isChainBypassed: isChainBypassed
         )
     }

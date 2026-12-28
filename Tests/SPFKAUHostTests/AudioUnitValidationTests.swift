@@ -7,6 +7,7 @@ import SPFKAudioBase
 import SPFKBase
 import SPFKBaseTesting
 import SPFKTesting
+import SPFKAUHostTesting
 import Testing
 
 @testable import SPFKAUHost
@@ -73,10 +74,13 @@ final class ValidateTaskGroupTests: BinTestCase {
 
         await manager.update(delegate: recorder)
 
-        // Use a small set of known Apple components
-        let components = Array(AudioUnitCacheManager.compatibleComponents.prefix(3))
+        // Other suites register test units, which are listed as installed too.
+        try await PassThroughAU.registerAll()
+        let components = Array(AudioUnitCacheManager.compatibleComponents.filter {
+            $0.audioComponentDescription.componentManufacturer == kAudioUnitManufacturer_Apple
+        }.prefix(3))
         guard components.count == 3 else {
-            Issue.record("Need at least 3 compatible components on this system")
+            Issue.record("Need at least 3 compatible Apple components on this system")
             return
         }
 

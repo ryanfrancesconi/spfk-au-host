@@ -41,7 +41,7 @@ extension AudioUnitChain {
     public func bypassEffects(state: Bool) async throws {
         try await requireUnitsAnswer()
 
-        guard data.effectsCount > 0 else { return }
+        guard data.effectsCount > 0 || data.failedInserts.isNotEmpty else { return }
 
         connectionEpoch &+= 1
         isChainBypassed = state
@@ -110,6 +110,30 @@ extension AudioUnitChain {
     /// A change to the effects while this is suspended restarts it from the changed list, and an
     /// effect removed in that window is detached again if this connection re-attached it.
     public func connect() async throws {
+        do {
+            try await connectEffects(refusingUnallocated: false)
+        } catch let refusal as RefusedConnection {
+            throw refusal.error
+        }
+    }
+}
+
+/// A unit's refusal of the connection's format, raised by Core Audio as it connects or thrown by the
+/// unit as it allocates.
+struct RefusedConnection: Error {
+    /// The unit at fault. A unit is connected as a destination first, so an edge between two blames
+    /// the one it leads to.
+    let effect: AudioUnitDescription
+
+    let error: any Error
+}
+
+extension AudioUnitChain {
+    /// ``connect()``, throwing ``RefusedConnection`` when a unit refuses its connection.
+    ///
+    /// - Parameter refusingUnallocated: whether a unit that takes the format and then refuses to
+    ///   allocate for it throws too. The engine cannot start with one in its graph.
+    func connectEffects(refusingUnallocated: Bool = true) async throws {
         guard let input else {
             throw NSError(description: "input is nil - no connection will be made")
         }
@@ -128,6 +152,8 @@ extension AudioUnitChain {
             let effects = data.unbypassedEffects.filter { !InvalidatedAudioUnits.contains($0.avAudioUnit) }
 
             if try await connect(effects, input: input, output: output, epoch: epoch) {
+                if refusingUnallocated { try await requireAllocated(effects) }
+
                 let latency = isChainBypassed ? 0 : effects.map(\.avAudioUnit.latency).reduce(0, +)
                 connectedLatency.withLock { $0 = latency }
                 break
@@ -166,15 +192,15 @@ extension AudioUnitChain {
 
         Log.debug("🔌 Connecting \(effects.count) unbypassed.")
 
-        try await connect(input, to: firstEffect.avAudioUnit)
+        try await connect(input, to: firstEffect.avAudioUnit, blaming: firstEffect)
         guard try isCurrent() else { return false }
 
         for (source, destination) in zip(effects, effects.dropFirst()) {
-            try await connect(source.avAudioUnit, to: destination.avAudioUnit)
+            try await connect(source.avAudioUnit, to: destination.avAudioUnit, blaming: destination)
             guard try isCurrent() else { return false }
         }
 
-        try await connect(lastEffect.avAudioUnit, to: output)
+        try await connect(lastEffect.avAudioUnit, to: output, blaming: lastEffect)
         guard try isCurrent() else { return false }
 
         // Allocation follows the connections: an allocated unit rejects a bus format change.
@@ -191,6 +217,23 @@ extension AudioUnitChain {
         return try isCurrent()
     }
 
+    /// Throws for an effect that refuses to allocate for the format it was connected with.
+    private func requireAllocated(_ effects: [AudioUnitDescription]) async throws {
+        guard !isChainBypassed else { return }
+
+        try await performGraphWork {
+            for effect in effects where !effect.avAudioUnit.auAudioUnit.renderResourcesAllocated {
+                do {
+                    try effect.avAudioUnit.auAudioUnit.allocateRenderResources()
+                } catch where (error as NSError).code == Int(kAudioUnitErr_FormatNotSupported) {
+                    throw RefusedConnection(effect: effect, error: error)
+                } catch {
+                    Log.error(error)
+                }
+            }
+        }
+    }
+
     private func disconnectInvalidatedEffects() async throws {
         let dead = data.linkedEffects.map(\.avAudioUnit).filter {
             $0.engine != nil && InvalidatedAudioUnits.contains($0)
@@ -205,8 +248,17 @@ extension AudioUnitChain {
         }
     }
 
-    private func connect(_ firstNode: AVAudioNode, to secondNode: AVAudioNode) async throws {
-        try await delegate?.connectAndAttach(firstNode, to: secondNode, format: nil)
+    private func connect(
+        _ firstNode: AVAudioNode,
+        to secondNode: AVAudioNode,
+        blaming effect: AudioUnitDescription? = nil
+    ) async throws {
+        do {
+            try await delegate?.connectAndAttach(firstNode, to: secondNode, format: nil)
+        } catch {
+            guard let effect, error.exceptionOSStatus != nil else { throw error }
+            throw RefusedConnection(effect: effect, error: error)
+        }
     }
 
     /// Checked after every connection ``connect()`` makes.

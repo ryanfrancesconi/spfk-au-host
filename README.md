@@ -17,6 +17,7 @@ and running a chain of them as inserts in a signal path.
 - An `AudioUnitChain` actor with a fixed number of insert slots between an input and an output node.
   Insert, bypass, swap and remove by slot index; the chain reconnects after each change.
 - Snapshot and restore a chain with each unit's full state
+- A slot whose unit fails to load keeps the unit's settings, to save or to try again
 - Factory presets, user presets in `~/Library/Audio/Presets`, and `AudioUnitPresetStorage` for
   presets kept in the same folder layout
 - `HostAUState` publishes the transport to hosted units, which compute tempo, beat position and

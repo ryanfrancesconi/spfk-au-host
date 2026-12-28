@@ -13,9 +13,13 @@ import Testing
 /// suspension a concurrent chain mutation reenters the actor through.
 final class EngineChainDelegate: AudioUnitChainDelegate {
     let engine = AVAudioEngine()
-    private let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)
+    private let format: AVAudioFormat?
     private let hook = OSAllocatedUnfairLock<(@Sendable () async throws -> Void)?>(initialState: nil)
     private let withholding = OSAllocatedUnfairLock(initialState: false)
+
+    init(sampleRate: Double = 48000) {
+        format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)
+    }
 
     /// When set, graph work handed to the delegate is dropped instead of run.
     var withholdsGraphWork: Bool {

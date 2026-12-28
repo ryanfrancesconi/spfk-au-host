@@ -9,17 +9,23 @@ import SPFKUtils
 extension AudioUnitChain {
     /// Loads a complete effects chain from an array of insert DTOs, replacing any existing effects.
     ///
-    /// A slot that fails to load is left empty and reported at its index in the returned array;
-    /// the remaining slots are still loaded. A plugin that refuses to instantiate at the current
-    /// sample rate must not take the rest of the chain with it.
+    /// A slot that fails to load keeps its insert as an ``AudioUnitFailedInsert`` and is reported at
+    /// its index in the returned array; the remaining slots are still loaded. A plugin that refuses
+    /// the current sample rate must not take the rest of the chain with it.
     @discardableResult
     public func load(inserts: [AudioUnitInsert]) async throws -> [Error?] {
+        try await load(inserts: inserts, failedBefore: [])
+    }
+
+    /// - Parameter failedBefore: the slots whose failure is a repeat, already reported.
+    func load(inserts: [AudioUnitInsert], failedBefore: Set<Int>) async throws -> [Error?] {
         guard inserts.isNotEmpty else {
             try await removeEffects()
             return []
         }
 
         var errors = [Error?](repeating: nil, count: data.insertCount)
+        var loaded: [Int: AudioUnitInsert] = [:]
 
         for insert in inserts {
             let index = insert.index
@@ -30,34 +36,46 @@ extension AudioUnitChain {
             }
 
             do {
-                try await insertAudioUnit(from: insert, reconnectChain: false, at: index)
-                try await bypassEffect(at: index, isBypassed: insert.isBypassed, reconnectChain: false)
-
+                try await link(insert, at: index)
+                loaded[index] = insert
             } catch {
-                Log.error("Failed to load \(insert.name ?? insert.uid) at index \(index):", error)
                 errors[index] = error
-                await delegate?.audioUnitChain(self, event: .restoreFailed(index: index, name: insert.name, error: error))
+                try await keepFailed(insert, error: error, at: index, isRepeat: failedBefore.contains(index))
             }
         }
 
-        try await connect()
+        // Each pass takes one refused unit out, so this ends.
+        while true {
+            do {
+                try await connectEffects()
+                return errors
+            } catch let refusal as RefusedConnection {
+                guard let index = data.effectsChain.firstIndex(of: refusal.effect), let insert = loaded[index] else {
+                    throw refusal.error
+                }
 
-        return errors
+                await takeOut(refusal.effect)
+                errors[index] = refusal.error
+                try await keepFailed(insert, error: refusal.error, at: index, isRepeat: failedBefore.contains(index))
+            }
+        }
     }
 
     /// Inserts an audio unit from a DTO at the given index, applying any saved state.
     ///
-    /// Throws ``AudioUnitHostingError`` when the unit's hosting process does not take the state.
+    /// Throws ``AudioUnitHostingError`` when the unit's hosting process does not take the state, and
+    /// takes the unit out again.
+    @discardableResult
     public func insertAudioUnit(
         from insert: AudioUnitInsert,
         reconnectChain: Bool = true,
         at index: Int
-    ) async throws {
+    ) async throws -> AudioUnitDescription {
         guard let componentDescription = insert.componentDescription else {
             throw NSError(description: "Failed to create AudioComponentDescription")
         }
 
-        let effect = try await insertAudioUnit(
+        let effect = try await insertUnit(
             componentDescription: componentDescription,
             reconnectChain: reconnectChain,
             at: index
@@ -66,15 +84,26 @@ extension AudioUnitChain {
         if insert.fullStatePlistData != nil {
             let avAudioUnit = effect.avAudioUnit
 
-            try await boundedHostCall(into: avAudioUnit) {
-                if let fullState = insert.fullStateDictionary {
-                    avAudioUnit.auAudioUnit.fullState = fullState
+            do {
+                try await boundedHostCall(into: avAudioUnit) {
+                    if let fullState = insert.fullStateDictionary {
+                        avAudioUnit.auAudioUnit.fullState = fullState
+                    }
                 }
+            } catch {
+                await takeOut(effect)
+                if reconnectChain { try await connect() }
+                throw error
             }
         }
+
+        return effect
     }
 
     /// Create the Audio Unit at the specified index of the chain
+    ///
+    /// A unit that fails to load into an empty slot is kept there as an ``AudioUnitFailedInsert``. A
+    /// slot that holds a loaded or an earlier failed unit keeps that one.
     ///
     /// - Returns: the inserted effect. The slot may hold another by the time this returns, if the
     ///   chain was changed while it was suspended.
@@ -82,6 +111,37 @@ extension AudioUnitChain {
     public func insertAudioUnit(
         componentDescription: AudioComponentDescription,
         reconnectChain: Bool = true,
+        at index: Int
+    ) async throws -> AudioUnitDescription {
+        let earlier = data.failedInserts[index]
+
+        do {
+            return try await insertUnit(componentDescription: componentDescription, reconnectChain: reconnectChain, at: index)
+        } catch {
+            guard data.effectsChain.indices.contains(index) else { throw error }
+
+            if let earlier {
+                try data.keepFailed(earlier.insert, error: earlier.error, at: index)
+
+            } else if error.isUnitFailure {
+                // A unit that loads opens its window.
+                let insert = AudioUnitInsert(
+                    uid: componentDescription.uid,
+                    index: index,
+                    isBypassed: false,
+                    name: AVAudioUnitComponent.component(matching: componentDescription)?.resolvedName,
+                    isWindowVisible: true
+                )
+                try data.keepFailed(insert, error: error, at: index)
+            }
+
+            throw error
+        }
+    }
+
+    private func insertUnit(
+        componentDescription: AudioComponentDescription,
+        reconnectChain: Bool,
         at index: Int
     ) async throws -> AudioUnitDescription {
         try await requireUnitsAnswer()
@@ -106,13 +166,17 @@ extension AudioUnitChain {
         }
 
         guard let audioUnit else {
+            guard Self.isAvailable(componentDescription: componentDescription) else {
+                throw NSError(description: "The Audio Unit is not installed")
+            }
+
             throw NSError(description: "Failed to create audio unit from \(componentDescription)")
         }
 
-        let effect = try await insert(audioUnit: audioUnit, at: index)
+        let (effect, replaced) = try await insert(audioUnit: audioUnit, at: index)
 
         if reconnectChain {
-            try await connect()
+            try await connect(inserted: effect, replacing: replaced, at: index)
         }
 
         await delegate?.audioUnitChain(self, event: .didInsert(index: index))
@@ -120,7 +184,10 @@ extension AudioUnitChain {
         return effect
     }
 
-    private func insert(audioUnit: AVAudioUnit, at index: Int) async throws -> AudioUnitDescription {
+    private func insert(
+        audioUnit: AVAudioUnit,
+        at index: Int
+    ) async throws -> (inserted: AudioUnitDescription, replaced: AudioUnitDescription?) {
         // if it has inputs, verify it supports stereo
         if audioUnit.numberOfInputs > 0 {
             guard audioUnit.inputFormat(forBus: 0).channelCount > 1 else {
@@ -134,25 +201,30 @@ extension AudioUnitChain {
 
         let desc = AudioUnitDescription(avAudioUnit: audioUnit)
 
-        try await update(
+        let replaced = try await update(
             audioUnit: desc,
             at: index
         )
 
         Log.debug("* Audio Unit created at index \(index): \(desc.name ?? "")")
 
-        return desc
+        return (desc, replaced)
     }
 
-    private func update(audioUnit: AudioUnitDescription, at index: Int) async throws {
+    /// - Returns: the effect `audioUnit` replaced, no longer in the graph.
+    private func update(audioUnit: AudioUnitDescription, at index: Int) async throws -> AudioUnitDescription? {
         // Checked again: instantiation can hold this edit for up to `instantiationTimeout`.
         try await requireUnitsAnswer()
 
-        if try data.effect(at: index) != nil {
+        let replaced = try data.effect(at: index)
+
+        if replaced != nil {
             try await removeEffect(at: index, reconnectChain: true, sendEvent: true)
         }
 
         connectionEpoch &+= 1
         try data.assign(audioUnitDescription: audioUnit, to: index)
+
+        return replaced
     }
 }

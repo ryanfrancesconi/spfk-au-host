@@ -172,7 +172,7 @@ struct AudioUnitChainHostCheckTests {
         #expect(try await chain.data.effect(at: 0)?.avAudioUnit === unit)
 
         let failures = delegate.events.compactMap { event -> (Int, Error)? in
-            guard case let .restoreFailed(index, _, error) = event else { return nil }
+            guard case let .restoreFailed(index, _, error, _) = event else { return nil }
             return (index, error)
         }
         #expect(failures.count == 1)

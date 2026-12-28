@@ -2,6 +2,7 @@
 
 import AVFoundation
 import Foundation
+import SPFKAudioBase
 import SPFKBase
 
 /// The effects slot array of an ``AudioUnitChain``, held in its isolation.
@@ -11,6 +12,9 @@ import SPFKBase
 public struct AudioUnitChainData: Sendable {
     /// The fixed-size array of effect slots. `nil` entries are empty slots.
     public private(set) var effectsChain: [AudioUnitDescription?]
+
+    /// The slots whose unit failed to load, by index. ``effectsChain`` is `nil` at each.
+    public private(set) var failedInserts: [Int: AudioUnitFailedInsert] = [:]
 
     /// The minimum number of slots; the chain cannot shrink below this.
     public let minimumInsertCount: Int
@@ -50,10 +54,26 @@ public struct AudioUnitChainData: Sendable {
         return effectsChain[index]
     }
 
-    /// Assigns an ``AudioUnitDescription`` to the given slot index.
+    /// Returns the unit that failed to load into the given slot, or `nil` if none did.
+    public func failedInsert(at index: Int) throws -> AudioUnitFailedInsert? {
+        try check(index: index)
+        return failedInserts[index]
+    }
+
+    /// Keeps `insert` in the given slot as failed. A slot holding a loaded effect is left alone.
+    mutating func keepFailed(_ insert: AudioUnitInsert, error: any Error, at index: Int) throws {
+        guard try effect(at: index) == nil else { return }
+
+        var insert = insert
+        insert.index = index
+        failedInserts[index] = AudioUnitFailedInsert(insert: insert, error: error)
+    }
+
+    /// Assigns an ``AudioUnitDescription`` to the given slot index, in place of a failed one too.
     public mutating func assign(audioUnitDescription: AudioUnitDescription, to index: Int) throws {
         try check(index: index)
         effectsChain[index] = audioUnitDescription
+        failedInserts[index] = nil
     }
 
     /// The combined latency of all unbypassed effects in the chain.
@@ -90,6 +110,7 @@ public struct AudioUnitChainData: Sendable {
     public mutating func removeAll() -> [AudioUnitDescription] {
         let removed = linkedEffects
         effectsChain = effectsChain.map { _ in nil }
+        failedInserts = [:]
         return removed
     }
 
@@ -99,6 +120,7 @@ public struct AudioUnitChainData: Sendable {
         try check(index: index)
         let removed = effectsChain[index]
         effectsChain[index] = nil
+        failedInserts[index] = nil
         return removed
     }
 
@@ -114,6 +136,12 @@ public struct AudioUnitChainData: Sendable {
         try check(index: indexB)
 
         effectsChain.swapAt(indexA, indexB)
+
+        let failedA = failedInserts.removeValue(forKey: indexA)
+        let failedB = failedInserts.removeValue(forKey: indexB)
+
+        if let failedA { try keepFailed(failedA.insert, error: failedA.error, at: indexB) }
+        if let failedB { try keepFailed(failedB.insert, error: failedB.error, at: indexA) }
     }
 
     /// Appends one empty slot to the end of the effects chain.
@@ -122,13 +150,13 @@ public struct AudioUnitChainData: Sendable {
     }
 
     /// Removes the last slot from the effects chain.
-    /// - Throws: If the last slot is occupied or the chain is already at its minimum size.
+    /// - Throws: If the last slot is occupied, by a failed unit too, or the chain is already at its minimum size.
     public mutating func removeLastSlot() throws {
         guard effectsChain.count > minimumInsertCount else {
             throw NSError(description: "Cannot remove insert: chain is at minimum size of \(minimumInsertCount)")
         }
 
-        if let last = effectsChain.last, last != nil {
+        if let last = effectsChain.last, last != nil || failedInserts[effectsChain.count - 1] != nil {
             throw NSError(description: "Cannot remove insert: last slot is occupied")
         }
 

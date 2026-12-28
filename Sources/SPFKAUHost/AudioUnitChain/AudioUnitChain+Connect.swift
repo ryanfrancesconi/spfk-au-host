@@ -127,7 +127,11 @@ extension AudioUnitChain {
 
             let effects = data.unbypassedEffects.filter { !InvalidatedAudioUnits.contains($0.avAudioUnit) }
 
-            if try await connect(effects, input: input, output: output, epoch: epoch) { break }
+            if try await connect(effects, input: input, output: output, epoch: epoch) {
+                let latency = isChainBypassed ? 0 : effects.map(\.avAudioUnit.latency).reduce(0, +)
+                connectedLatency.withLock { $0 = latency }
+                break
+            }
 
             let linked = data.linkedEffects
             try await dispose(effects.filter { !linked.contains($0) && $0.avAudioUnit.engine != nil })
@@ -136,7 +140,6 @@ extension AudioUnitChain {
         // NOTE: copy values out of concurrency
 
         effectsCount = data.effectsCount
-        effectsLatency = data.totalLatency
     }
 }
 

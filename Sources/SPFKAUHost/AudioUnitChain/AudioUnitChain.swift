@@ -1,6 +1,7 @@
 // Copyright Ryan Francesconi. All Rights Reserved. Revision History at https://github.com/ryanfrancesconi/spfk-au-host
 
 import AVFoundation
+import os
 import SPFKBase
 
 /// Audio Unit v3 Host for loading external Audio Units and connecting them together
@@ -23,8 +24,11 @@ public actor AudioUnitChain {
     /// The number of active effects, copied for synchronous access.
     public internal(set) var effectsCount: Int = 0
 
-    /// The combined latency of all active effects, copied for synchronous access.
-    public internal(set) var effectsLatency: TimeInterval = 0
+    /// The combined latency, in seconds, of the effects the signal passes through: 0 while the chain
+    /// is bypassed. As of the last ``connect()``, and readable without waiting on the chain.
+    public nonisolated var effectsLatency: TimeInterval { connectedLatency.withLock { $0 } }
+
+    let connectedLatency = OSAllocatedUnfairLock<TimeInterval>(initialState: 0)
 
     /// flag if the entire effects chain is bypassed
     public internal(set) var isChainBypassed: Bool = false

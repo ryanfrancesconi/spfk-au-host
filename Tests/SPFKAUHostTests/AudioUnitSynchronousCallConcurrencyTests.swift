@@ -1,7 +1,7 @@
 // Copyright Ryan Francesconi. All Rights Reserved. Revision History at https://github.com/ryanfrancesconi/spfk-au-host
 
 import AudioToolbox
-@preconcurrency import AVFoundation
+import AVFoundation
 import Foundation
 import os
 import SPFKAUHostTesting
